@@ -23,7 +23,7 @@ export function ring(progress, size = 132, width = 13, normalTone = 'var(--spend
 }
 
 /** Cumulative spending and budget pace within the selected period. */
-export function paceChart(points, { w = 340, h = 128, monthly = false, forecast: suppliedForecast, markers = [] } = {}) {
+export function paceChart(points, { w = 340, h = 128, monthly = false, forecast: suppliedForecast, markers = [], entryRange = [] } = {}) {
   if (markers.length) h += 36;
   const pad = { l: 8, r: 8, t: markers.length ? 55 : 19, b: 22 };
   const iw = w - pad.l - pad.r, ih = h - pad.t - pad.b;
@@ -48,13 +48,15 @@ export function paceChart(points, { w = 340, h = 128, monthly = false, forecast:
     return `<text x="${f(x(i))}" y="${h - 5}" class="tick ${p.day === todayISO() ? 'strong' : ''}" text-anchor="${anchor}">${label}</text>`;
   }).join('');
   const labels = [...markers].sort((a, b) => a.dayIndex - b.dayIndex).map((marker, i) => {
-    const point = past[marker.dayIndex];
-    if (!point) return '';
-    const pointX = f(x(marker.dayIndex)), pointY = f(y(point.cumulative));
+    const pointIndex = points.findIndex((p) => p.day === marker.day);
+    const point = points[pointIndex];
+    if (!point || point.future) return '';
+    const pointX = f(x(pointIndex)), pointY = f(y(point.cumulative));
     const labelX = f(pad.l + iw * (i + 0.5) / markers.length);
     const labelY = i % 2 ? 35 : 13;
     const category = marker.category.length > 12 ? marker.category.slice(0, 11) + '…' : marker.category;
-    return `<g class="pace-over">
+    const [from = '', to = ''] = entryRange;
+    return `<g class="pace-over" data-act="catTx" data-cat="${esc(marker.category)}" data-from="${esc(from)}" data-to="${esc(to)}" role="button" tabindex="0" aria-label="Show ${esc(marker.category)} transactions, ${money(marker.over)} over budget">
       <title>${esc(marker.category)} is ${money(marker.over)} over its ${monthly ? 'monthly' : 'weekly'} target. It first exceeded its available limit on ${point.day}.</title>
       <path d="M${labelX},${labelY + 7} L${pointX},${pointY}"/>
       <circle cx="${pointX}" cy="${pointY}" r="3"/>
@@ -74,7 +76,7 @@ export function paceChart(points, { w = 340, h = 128, monthly = false, forecast:
   </svg>`;
 }
 
-export function weekCategories(lines) {
+export function weekCategories(lines, { from = '', to = '' } = {}) {
   const visible = lines.filter((line) => line.spent || line.target || line.carried);
   if (!visible.length) return '<p class="empty">No spending or targets for this week.</p>';
   const max = Math.max(1, ...visible.map((line) => Math.max(line.spent, line.target, line.available)));
@@ -85,7 +87,7 @@ export function weekCategories(lines) {
       const adjusted = line.carried < -0.005;
       const tone = line.remaining < -0.005 ? 'over' : '';
       const details = `${money(line.spent)} spent, ${money(line.target)} weekly target${adjusted ? `, ${money(target)} adjusted target` : ''}`;
-      return `<div class="category-column" title="${esc(label)}: ${details}">
+      return `<button type="button" class="category-column" data-act="catTx" data-cat="${esc(label)}" data-from="${esc(from)}" data-to="${esc(to)}" title="${esc(label)}: ${details}" aria-label="Show ${esc(label)} transactions, ${details}">
         <div class="category-track" aria-hidden="true">
           <i class="category-target" style="--height:${100 * Math.max(0, line.target) / max}%"></i>
           ${adjusted ? `<i class="category-target adjusted" style="--height:${100 * target / max}%"></i>` : ''}
@@ -94,7 +96,7 @@ export function weekCategories(lines) {
         </div>
         <span>${esc(label)}<small>of ${compact(line.target)}${adjusted ? `<br>Adj. ${compact(target)}` : ''}</small></span>
         <span class="chart-sr">${details}</span>
-      </div>`;
+      </button>`;
     }).join('')}
   </div>`;
 }
@@ -127,7 +129,7 @@ export function weekBars(bars, selected, { w = 340, h = 170 } = {}) {
 }
 
 /** Donut of spending by category with a total in the middle. */
-export function donut(items, { size = 168, width = 22, label = 'Spent' } = {}) {
+export function donut(items, { size = 168, width = 22, label = 'Spent', from = '', to = '' } = {}) {
   const total = items.reduce((s, i) => s + i.amount, 0);
   const r = (size - width) / 2, c = 2 * Math.PI * r, cx = size / 2;
   let offset = 0;
@@ -135,7 +137,8 @@ export function donut(items, { size = 168, width = 22, label = 'Spent' } = {}) {
   const arcs = total > 0 ? items.filter((i) => i.amount > 0).map((i) => {
     const len = (c * i.amount) / total;
     const seg = `<circle cx="${cx}" cy="${cx}" r="${r}" fill="none" stroke="${catStyle(i.category).color}" stroke-width="${width}"
-      stroke-dasharray="${f(Math.max(0.5, len - gap))} ${f(c)}" stroke-dashoffset="${f(-offset)}" transform="rotate(-90 ${cx} ${cx})"/>`;
+      stroke-dasharray="${f(Math.max(0.5, len - gap))} ${f(c)}" stroke-dashoffset="${f(-offset)}" transform="rotate(-90 ${cx} ${cx})"
+      data-act="catTx" data-cat="${esc(i.category)}" data-from="${esc(from)}" data-to="${esc(to)}" role="button" tabindex="0" aria-label="Show ${esc(i.category)} transactions"/>`;
     offset += len;
     return seg;
   }).join('') : `<circle cx="${cx}" cy="${cx}" r="${r}" fill="none" stroke="var(--fill)" stroke-width="${width}"/>`;

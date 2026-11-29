@@ -865,7 +865,7 @@ function insightsWeek() {
   const forecast = daysLeft ? sum.spent * days.length / elapsed : null;
   const recent = transactions.slice(0, 5);
   const over = lines.filter((line) => line.remaining < -0.005).sort((a, b) => a.remaining - b.remaining);
-  const markers = paceOverMarkers(over, budgets);
+  const markers = paceOverMarkers(over, budgets, days);
   const status = periodStatus(left, elapsed, daysLeft, forecast, sum.available);
   const carried = -lines.reduce((n, l) => n + Math.min(0, l.carried), 0);
   return `
@@ -887,13 +887,13 @@ function insightsWeek() {
     </div>
     <div class="period-chart">
       ${paceHeading(daysLeft > 0, markers.length > 0)}
-      ${chart.paceChart(pace, { forecast, markers })}
+      ${chart.paceChart(pace, { forecast, markers, entryRange: [days[0], days.at(-1)] })}
     </div>
   </section>
   <section class="card period-categories">
     <div class="card-h"><h2>By category</h2><span class="legend"><i class="lg-square"></i>Spent <i class="lg-dash"></i>Weekly target
       ${carried > 0.005 ? '<i class="lg-adjusted"></i>Adj.' : ''}</span></div>
-    ${chart.weekCategories(lines)}
+    ${chart.weekCategories(lines, { from: days[0], to: days.at(-1) })}
     <p class="hint">Bars show this week’s spending.${carried > 0.005 ? ' Amber shows the target after carry over.' : ''}</p>
   </section>
   ${guideCard(weekGuide(lines, over, { elapsed, daysLeft, forecast, ...sum }))}
@@ -981,7 +981,8 @@ function insightsMonth() {
   const forecast = elapsed > 0 ? mo.variableSpent * mo.days / elapsed : null;
   const status = periodStatus(monthLeft, elapsed, daysLeft, forecast, target);
   const over = lines.filter((line) => line.remaining < -0.005).sort((a, b) => a.remaining - b.remaining);
-  const markers = paceOverMarkers(over, mo.dailyByCategory);
+  const monthDays = mo.daily.map((_, i) => addDays(mo.first, i));
+  const markers = paceOverMarkers(over, mo.dailyByCategory, monthDays);
   let cumulative = 0;
   const pace = mo.daily.map((amount, i) => {
     const day = addDays(mo.first, i);
@@ -1008,7 +1009,7 @@ function insightsMonth() {
     </div>
     <div class="period-chart">
       ${paceHeading(daysLeft > 0, markers.length > 0)}
-      ${chart.paceChart(pace, { monthly: true, forecast: daysLeft ? forecast : null, markers })}
+      ${chart.paceChart(pace, { monthly: true, forecast: daysLeft ? forecast : null, markers, entryRange: [mo.first, mo.last] })}
     </div>
   </section>
   <section class="card">
@@ -1023,8 +1024,8 @@ function insightsMonth() {
   <section class="card">
     <div class="card-h"><h2>Where it went</h2><span class="muted">${usd(mo.variableSpent)} of ${usd(available)}</span></div>
     ${items.length ? `<div class="donut-row">
-      ${chart.donut(items)}
-      <ul class="legend-list">${items.slice(0, 6).map((i) => `<li><i style="background:${catStyle(i.category).color}"></i><span>${esc(i.category)}</span><b>${Math.round((100 * i.amount) / (mo.variableSpent || 1))}%</b></li>`).join('')}</ul>
+      ${chart.donut(items, { from: mo.first, to: mo.last })}
+      <ul class="legend-list">${items.slice(0, 6).map((i) => `<li><button type="button" data-act="catTx" data-cat="${esc(i.category)}" data-from="${mo.first}" data-to="${mo.last}" aria-label="Show ${esc(i.category)} transactions"><i style="background:${catStyle(i.category).color}"></i><span>${esc(i.category)}</span><b>${Math.round((100 * i.amount) / (mo.variableSpent || 1))}%</b></button></li>`).join('')}</ul>
     </div>` : '<p class="empty">No spending logged this month.</p>'}
   </section>
   ${planCard(mo.ym)}
@@ -1062,14 +1063,14 @@ function statusPill(status, extra = '') {
   return `<span class="pill ${status.tone} ${extra}">${icon(glyph[status.tone], 12, 2.4)}${status.label}</span>`;
 }
 
-function paceOverMarkers(over, dailyByCategory) {
+function paceOverMarkers(over, dailyByCategory, days) {
   return over.map((line) => {
     let spent = 0;
     const dayIndex = dailyByCategory.get(line.category.name)?.findIndex((amount) => {
       spent += amount;
       return amount > 0 && spent > Math.max(0, line.available) + 0.005;
     }) ?? -1;
-    return { dayIndex, category: line.category.name, over: -line.remaining };
+    return { dayIndex, day: days[dayIndex], category: line.category.name, over: -line.remaining };
   }).filter((marker) => marker.dayIndex >= 0).slice(0, 3);
 }
 
@@ -1990,6 +1991,13 @@ document.addEventListener('click', (ev) => {
     }
     case 'edit': { const tx = state.snapshot.transactions.find((x) => x.id === t.dataset.id); if (tx) entrySheet(tx); break; }
   }
+});
+
+document.addEventListener('keydown', (ev) => {
+  const button = ev.target.closest('.pace-over[data-act], .donut circle[data-act]');
+  if (!button || !['Enter', ' '].includes(ev.key)) return;
+  ev.preventDefault();
+  button.dispatchEvent(new MouseEvent('click', { bubbles: true }));
 });
 
 document.addEventListener('input', (ev) => {

@@ -237,10 +237,12 @@ main#view {
 .stepper b { font-size: 17px; }
 .stepper span { font-size: 13px; color: var(--muted); }
 .donut-row { display: flex; align-items: center; gap: 16px; }
+.donut circle[data-act] { cursor: pointer; }
 .donut { flex: none; }
 .donut-v { font-size: 22px; font-weight: 700; fill: var(--text); }
 .legend-list { list-style: none; margin: 0; padding: 0; flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 7px; }
 .legend-list li { display: flex; align-items: center; gap: 8px; font-size: 14px; }
+.legend-list li button { width: 100%; display: flex; align-items: center; gap: 8px; text-align: left; }
 .legend-list i { width: 9px; height: 9px; border-radius: 3px; flex: none; }
 .legend-list span { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .legend-list b { font-weight: 600; font-variant-numeric: tabular-nums; }
@@ -688,6 +690,8 @@ main#view[data-tab="insights"] { gap: 10px; }
 .pace-over path { fill: none; stroke: var(--bad); stroke-width: 1; stroke-dasharray: 2 2; opacity: .72; }
 .pace-over circle { fill: var(--bad); stroke: var(--surface); stroke-width: 1; }
 .pace-over text { fill: var(--bad); font-size: 10px; font-weight: 700; paint-order: stroke; stroke: var(--surface); stroke-width: 4; stroke-linejoin: round; }
+.pace-over { cursor: pointer; }
+.pace-over:focus-visible text { text-decoration: underline; }
 .category-chart { display: grid; grid-template-columns: repeat(var(--columns), minmax(0, 1fr)); gap: 4px; width: 100%; min-width: 0; overflow: visible; }
 .category-column { display: grid; grid-template-rows: 75px auto; gap: 5px; padding-top: 14px; text-align: center; font-size: 11px; min-width: 0; }
 .category-column > span:not(.chart-sr) { color: var(--muted); line-height: 1.15; overflow-wrap: anywhere; }
