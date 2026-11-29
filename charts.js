@@ -23,18 +23,61 @@ export function ring(progress, size = 132, width = 13, normalTone = 'var(--spend
 }
 
 /** Cumulative spending and budget pace within the selected period. */
-export function paceChart(points, { w = 340, h = 128, monthly = false, forecast: suppliedForecast, markers = [], entryRange = [] } = {}) {
-  if (markers.length) h += 36;
-  const pad = { l: 8, r: 8, t: markers.length ? 55 : 19, b: 22 };
-  const iw = w - pad.l - pad.r, ih = h - pad.t - pad.b;
+export function paceChart(points, options = {}) {
+  const { w = 340, h: baseH = 128, monthly = false, forecast: suppliedForecast, markers = [], entryRange = [] } = options;
+  let h = baseH;
+  const pad = { l: 8, r: 8, t: 19, b: 22 };
+  const iw = w - pad.l - pad.r;
+  const lastIndex = points.length - 1;
+  const x = (i) => pad.l + (iw * i) / Math.max(1, lastIndex);
+
+  // Group markers by category and place each label above its own marked dates.
+  const markerGroups = new Map();
+  for (const marker of markers) {
+    const pointIndex = points.findIndex((p) => p.day === marker.day);
+    const point = points[pointIndex];
+    if (!point || point.future) continue;
+    if (!markerGroups.has(marker.category)) markerGroups.set(marker.category, []);
+    markerGroups.get(marker.category).push({ marker, point, pointIndex });
+  }
+  const groups = [...markerGroups.entries()].map(([categoryName, items]) => {
+    const targetX = items.reduce((sum, item) => sum + x(item.pointIndex), 0) / items.length;
+    const label = categoryName.replace(/\s*[&/]\s*.*/, '').trim();
+    const shortLabel = label.length > 9 ? `${label.slice(0, 8)}.` : label;
+    const overAmount = Math.max(0, ...items.map(({ marker }) => Number(marker.overAmount) || 0));
+    return { categoryName, items, targetX, shortLabel, overAmount };
+  }).sort((a, b) => a.targetX - b.targetX);
+  groups.forEach((group, index) => {
+    group.colorIndex = index % 7 + 1;
+    group.text = `${group.shortLabel} ${compact(group.overAmount)}`;
+    group.labelWidth = Math.min(iw, Math.max(42, group.text.length * 5.2 + 8));
+    group.centerX = Math.max(pad.l + group.labelWidth / 2,
+      Math.min(w - pad.r - group.labelWidth / 2, group.targetX));
+    group.left = group.centerX - group.labelWidth / 2;
+    group.right = group.centerX + group.labelWidth / 2;
+  });
+
+  // Keep clustered labels on separate rows, with category-colored links to every over-budget day.
+  const rowIntervals = [];
+  for (const group of groups) {
+    let row = rowIntervals.findIndex((intervals) => intervals.every(([left, right]) => group.right + 5 < left || group.left - 5 > right));
+    if (row < 0) row = rowIntervals.length;
+    if (!rowIntervals[row]) rowIntervals[row] = [];
+    rowIntervals[row].push([group.left, group.right]);
+    group.labelY = 13 + row * 16;
+  }
+  if (groups.length) {
+    pad.t = 13 + rowIntervals.length * 16 + 5;
+    h = baseH + pad.t - 19;
+  }
+
   const past = points.filter((p) => !p.future);
   const last = past.at(-1);
   const forecast = suppliedForecast === undefined
     ? (last && past.length < points.length ? last.cumulative * points.length / past.length : null)
     : suppliedForecast;
   const max = Math.max(1, forecast ?? 0, ...points.map((p) => Math.max(p.cumulative, p.ideal))) * 1.08;
-  const lastIndex = points.length - 1;
-  const x = (i) => pad.l + (iw * i) / Math.max(1, lastIndex);
+  const ih = h - pad.t - pad.b;
   const y = (v) => pad.t + ih - (ih * v) / max;
   const line = past.map((p, i) => `${i ? 'L' : 'M'}${f(x(i))},${f(y(p.cumulative))}`).join('');
   const area = past.length ? `${line}L${f(x(past.length - 1))},${f(y(0))}L${f(x(0))},${f(y(0))}Z` : '';
@@ -47,34 +90,28 @@ export function paceChart(points, { w = 340, h = 128, monthly = false, forecast:
     const anchor = i === 0 ? 'start' : i === lastIndex ? 'end' : 'middle';
     return `<text x="${f(x(i))}" y="${h - 5}" class="tick ${p.day === todayISO() ? 'strong' : ''}" text-anchor="${anchor}">${label}</text>`;
   }).join('');
-  const markerGroups = new Map();
-  for (const marker of markers) {
-    const pointIndex = points.findIndex((p) => p.day === marker.day);
-    const point = points[pointIndex];
-    if (!point || point.future) continue;
-    if (!markerGroups.has(marker.category)) markerGroups.set(marker.category, []);
-    markerGroups.get(marker.category).push({ marker, point, pointIndex, pointX: f(x(pointIndex)), pointY: f(y(point.cumulative)) });
-  }
-  const groups = [...markerGroups.entries()].sort((a, b) =>
-    Math.min(...a[1].map((item) => item.pointIndex)) - Math.min(...b[1].map((item) => item.pointIndex)));
+
   const leaderPaths = [], markerDots = [], categoryLabels = [];
-  groups.forEach(([categoryName, items], groupIndex) => {
-    const labelX = f(pad.l + iw * (groupIndex + 0.5) / groups.length);
-    const labelY = groupIndex % 2 ? 35 : 13;
-    const label = categoryName.length > 12 ? categoryName.slice(0, 11) + '.' : categoryName;
-    const overAmount = Math.max(0, ...items.map(({ marker }) => Number(marker.overAmount) || 0));
-    const days = [...new Set(items.map(({ marker }) => marker.day))];
-    categoryLabels.push(`<g class="pace-category-label" data-act="paceCategory" data-cat="${esc(categoryName)}" data-days="${days.join(',')}" role="button" tabindex="0" aria-label="Show ${esc(categoryName)} overspending purchases">
-      <text x="${labelX}" y="${labelY}" text-anchor="middle">${esc(label)} ${compact(overAmount)}</text>
+  for (const group of groups) {
+    const days = [...new Set(group.items.map(({ marker }) => marker.day))];
+    const colorStyle = `style="--pace-category:var(--pace-link-${group.colorIndex})"`;
+    for (const { point, pointIndex } of group.items) {
+      const pointX = f(x(pointIndex)), pointY = f(y(point.cumulative));
+      const controlY = f((group.labelY + pointY) / 2);
+      leaderPaths.push(`<path ${colorStyle} d="M${f(group.centerX)},${group.labelY + 4}C${f(group.centerX)},${controlY} ${pointX},${controlY} ${pointX},${pointY - 5}"/>`);
+    }
+    categoryLabels.push(`<g class="pace-category-label" ${colorStyle} data-act="paceCategory" data-cat="${esc(group.categoryName)}" data-days="${days.join(',')}" role="button" tabindex="0" aria-label="${esc(group.categoryName)}, over by ${money(group.overAmount)}. Show overspending purchases">
+      <title>${esc(group.categoryName)} — over by ${money(group.overAmount)}</title>
+      <text x="${f(group.centerX)}" y="${group.labelY}" text-anchor="middle">${esc(group.text)}</text>
     </g>`);
-    for (const { marker, point, pointX, pointY } of items) {
-      leaderPaths.push(`<path d="M${labelX},${labelY + 4}L${pointX},${pointY - 5}"/>`);
-      markerDots.push(`<g class="pace-over" data-act="paceDay" data-cat="${esc(marker.category)}" data-day="${esc(marker.day)}" role="button" tabindex="0" aria-label="Show ${esc(marker.category)} purchases on ${esc(marker.day)}">
+    for (const { marker, point, pointIndex } of group.items) {
+      const pointX = f(x(pointIndex)), pointY = f(y(point.cumulative));
+      markerDots.push(`<g class="pace-over" ${colorStyle} data-act="paceDay" data-cat="${esc(marker.category)}" data-day="${esc(marker.day)}" role="button" tabindex="0" aria-label="Show ${esc(marker.category)} purchases on ${esc(marker.day)}">
         <title>${esc(marker.category)}: ${money(marker.amount)} spent on ${point.day}. Click to view purchases.</title>
         <circle cx="${pointX}" cy="${pointY}" r="5"/>
       </g>`);
     }
-  });
+  }
   return `<svg class="chart" viewBox="0 0 ${w} ${h}" role="img" aria-label="Cumulative spending and target for the selected ${monthly ? 'month' : 'week'}">
     <line x1="${pad.l}" x2="${w - pad.r}" y1="${f(y(0))}" y2="${f(y(0))}" class="axis"/>
     <path d="${ideal}" class="ideal"/>
@@ -97,6 +134,9 @@ export function weekCategories(lines, { from = '', to = '' } = {}) {
   return `<div class="category-chart" style="--columns:${visible.length}">
     ${visible.map((line) => {
       const target = Math.max(0, line.available);
+      const spent = Math.max(0, line.spent);
+      const withinTarget = Math.min(spent, target);
+      const overTarget = Math.max(0, spent - target);
       const label = line.category.name;
       const adjusted = line.carried < -0.005;
       const tone = line.remaining < -0.005 ? 'over' : '';
@@ -105,8 +145,9 @@ export function weekCategories(lines, { from = '', to = '' } = {}) {
         <div class="category-track" aria-hidden="true">
           <i class="category-target" style="--height:${100 * Math.max(0, line.target) / max}%"></i>
           ${adjusted ? `<i class="category-target adjusted" style="--height:${100 * target / max}%"></i>` : ''}
-          <i class="category-spent ${tone}" style="--height:${100 * Math.max(0, line.spent) / max}%"></i>
-          <b class="category-amount ${tone}" style="--height:${100 * Math.max(0, line.spent) / max}%">${compact(line.spent)}</b>
+          ${withinTarget > 0 ? `<i class="category-spent" style="--height:${100 * withinTarget / max}%"></i>` : ''}
+          ${overTarget > 0 ? `<i class="category-spent-over" style="--bottom:${100 * withinTarget / max}%;--height:${100 * overTarget / max}%"></i>` : ''}
+          <b class="category-amount ${tone}" style="--height:${100 * spent / max}%">${compact(line.spent)}</b>
         </div>
         <span>${esc(label)}<small>of ${compact(line.target)}${adjusted ? `<br>Adj. ${compact(target)}` : ''}</small></span>
         <span class="chart-sr">${details}</span>

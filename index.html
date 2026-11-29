@@ -23,11 +23,11 @@
 </head>
 <body class="onboarding">
   <main id="view" aria-live="polite">
-    <section class="card app-startup" aria-labelledby="startup-title">
+    <section class="app-startup" role="status" aria-live="polite" aria-busy="true" aria-labelledby="startup-title">
+      <img class="startup-mark" src="hesab-icon.svg" alt="" width="56" height="56">
       <h1 id="startup-title">Hesab</h1>
-      <p>If Hesab stays on this screen, reload the page. If you opened <code>index.html</code> directly from the folder, start a local web server from the Hesab folder:</p>
-      <p><code>python -m http.server 5501 --bind 127.0.0.1</code></p>
-      <p>Then open <a class="link" href="http://127.0.0.1:5501/">the local Hesab app</a>.</p>
+      <span class="startup-spinner" aria-hidden="true"></span>
+      <p>Getting your budget ready</p>
     </section>
   </main>
 

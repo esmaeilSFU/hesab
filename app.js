@@ -893,10 +893,10 @@ function insightsWeek() {
     </div>
   </section>
   <section class="card period-categories">
-    <div class="card-h"><h2>By category</h2><span class="legend"><i class="lg-square"></i>Spent <i class="lg-dash"></i>Weekly target
+    <div class="card-h"><h2>By category</h2><span class="legend"><i class="lg-square"></i>Spent <i class="lg-overage"></i>Over <i class="lg-target"></i>Weekly target
       ${carried > 0.005 ? '<i class="lg-adjusted"></i>Adj.' : ''}</span></div>
     ${chart.weekCategories(lines, { from: days[0], to: days.at(-1) })}
-    <p class="hint">Bars show this week’s spending.${carried > 0.005 ? ' Amber shows the target after carry over.' : ''}</p>
+    <p class="hint">Green shows spending within target; red shows only the amount over.${carried > 0.005 ? ' Amber marks the adjusted target after carry over.' : ''}</p>
   </section>
   ${guideCard(weekGuide(lines, over, { elapsed, daysLeft, forecast, ...sum }))}
   <section class="card list">
