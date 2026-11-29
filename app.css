@@ -692,6 +692,10 @@ main#view[data-tab="insights"] { gap: 10px; }
 .pace-over text { fill: var(--bad); font-size: 10px; font-weight: 700; paint-order: stroke; stroke: var(--surface); stroke-width: 4; stroke-linejoin: round; }
 .pace-over { cursor: pointer; }
 .pace-over:focus-visible text { text-decoration: underline; }
+.pace-detail { margin-top: 8px; padding: 8px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
+.pace-detail-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px; font-size: 13px; }
+.pace-detail-head button { width: 28px; height: 28px; display: grid; place-items: center; border-radius: 50%; background: var(--fill); }
+.pace-detail .tx { padding-block: 6px; }
 .category-chart { display: grid; grid-template-columns: repeat(var(--columns), minmax(0, 1fr)); gap: 4px; width: 100%; min-width: 0; overflow: visible; }
 .category-column { display: grid; grid-template-rows: 75px auto; gap: 5px; padding-top: 14px; text-align: center; font-size: 11px; min-width: 0; }
 .category-column > span:not(.chart-sr) { color: var(--muted); line-height: 1.15; overflow-wrap: anywhere; }

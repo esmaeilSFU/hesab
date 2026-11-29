@@ -33,6 +33,7 @@ const state = {
   insights: 'month',
   insightCarry: store.get('hesab.insightCarry') === '1',
   monthCarry: store.get('hesab.monthCarry') === '1',
+  paceSelection: null,
   filter: 'all',
   search: '',
   syncing: false,
@@ -888,6 +889,7 @@ function insightsWeek() {
     <div class="period-chart">
       ${paceHeading(daysLeft > 0, markers.length > 0)}
       ${chart.paceChart(pace, { forecast, markers, entryRange: [days[0], days.at(-1)] })}
+      ${paceSelectionPanel(days[0], days.at(-1))}
     </div>
   </section>
   <section class="card period-categories">
@@ -1010,6 +1012,7 @@ function insightsMonth() {
     <div class="period-chart">
       ${paceHeading(daysLeft > 0, markers.length > 0)}
       ${chart.paceChart(pace, { monthly: true, forecast: daysLeft ? forecast : null, markers, entryRange: [mo.first, mo.last] })}
+      ${paceSelectionPanel(mo.first, mo.last)}
     </div>
   </section>
   <section class="card">
@@ -1070,8 +1073,18 @@ function paceOverMarkers(over, dailyByCategory, days) {
       spent += amount;
       return amount > 0 && spent > Math.max(0, line.available) + 0.005;
     }) ?? -1;
-    return { dayIndex, day: days[dayIndex], category: line.category.name, over: -line.remaining };
-  }).filter((marker) => marker.dayIndex >= 0).slice(0, 3);
+    if (dayIndex < 0) return [];
+    return (dailyByCategory.get(line.category.name) || []).flatMap((amount, index) =>
+      index >= dayIndex && amount > 0 ? [{ dayIndex: index, day: days[index], category: line.category.name, amount }] : []);
+  }).flat().sort((a, b) => a.dayIndex - b.dayIndex);
+}
+
+function paceSelectionPanel(from, to) {
+  const selection = state.paceSelection;
+  if (!selection || selection.day < from || selection.day > to) return '';
+  const items = newestFirst().filter((entry) => entry.category === selection.category && entry.date === selection.day);
+  return `<section class="pace-detail"><div class="pace-detail-head"><b>${esc(selection.category)} · ${shortDate(selection.day)}</b><button type="button" data-act="paceClose" aria-label="Close details">${icon('close', 16, 2.4)}</button></div>
+    ${items.length ? items.map((entry) => txRow(entry)).join('') : '<p class="hint">No purchases on this day.</p>'}</section>`;
 }
 
 function weekGuide(lines, over, { elapsed, daysLeft, forecast, spent, available, remaining }) {
@@ -1979,6 +1992,8 @@ document.addEventListener('click', (ev) => {
     }
     case 'markPaid': markPaid(t.dataset.cat, t.dataset.ym); break;
     case 'catTx': categoryEntries(t.dataset.cat, t.dataset.from, t.dataset.to); break;
+    case 'paceDay': state.paceSelection = { category: t.dataset.cat, day: t.dataset.day }; render(); break;
+    case 'paceClose': state.paceSelection = null; render(); break;
     case 'tab': state.tab = t.dataset.tab; render(); window.scrollTo({ top: 0 }); break;
     case 'filter': state.filter = t.dataset.f; render(); break;
     case 'insights': state.insights = t.dataset.m; render(); window.scrollTo({ top: 0 }); break;

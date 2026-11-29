@@ -55,12 +55,10 @@ export function paceChart(points, { w = 340, h = 128, monthly = false, forecast:
     const labelX = f(pad.l + iw * (i + 0.5) / markers.length);
     const labelY = i % 2 ? 35 : 13;
     const category = marker.category.length > 12 ? marker.category.slice(0, 11) + '…' : marker.category;
-    const [from = '', to = ''] = entryRange;
-    return `<g class="pace-over" data-act="catTx" data-cat="${esc(marker.category)}" data-from="${esc(from)}" data-to="${esc(to)}" role="button" tabindex="0" aria-label="Show ${esc(marker.category)} transactions, ${money(marker.over)} over budget">
-      <title>${esc(marker.category)} is ${money(marker.over)} over its ${monthly ? 'monthly' : 'weekly'} target. It first exceeded its available limit on ${point.day}.</title>
-      <path d="M${labelX},${labelY + 7} L${pointX},${pointY}"/>
-      <circle cx="${pointX}" cy="${pointY}" r="3"/>
-      <text x="${labelX}" y="${labelY + 3}" text-anchor="middle">${esc(category)} +${compact(marker.over)}</text>
+    return `<g class="pace-over" data-act="paceDay" data-cat="${esc(marker.category)}" data-day="${esc(marker.day)}" role="button" tabindex="0" aria-label="Show ${esc(marker.category)} purchases on ${esc(marker.day)}">
+      <title>${esc(marker.category)}: ${money(marker.amount)} spent on ${point.day}. Click to view purchases.</title>
+      <circle cx="${pointX}" cy="${pointY}" r="5"/>
+      <text x="${pointX}" y="${pointY - 9}" text-anchor="middle">${esc(category)} ${compact(marker.amount)}</text>
     </g>`;
   }).join('');
   return `<svg class="chart" viewBox="0 0 ${w} ${h}" role="img" aria-label="Cumulative spending and target for the selected ${monthly ? 'month' : 'week'}">
