@@ -1075,7 +1075,7 @@ function paceOverMarkers(over, dailyByCategory, days) {
     }) ?? -1;
     if (dayIndex < 0) return [];
     return (dailyByCategory.get(line.category.name) || []).flatMap((amount, index) =>
-      index >= dayIndex && amount > 0 ? [{ dayIndex: index, day: days[index], category: line.category.name, amount }] : []);
+      index >= dayIndex && amount > 0 ? [{ dayIndex: index, day: days[index], category: line.category.name, amount, overAmount: Math.max(0, line.spent - line.available) }] : []);
   }).flat().sort((a, b) => a.dayIndex - b.dayIndex);
 }
 

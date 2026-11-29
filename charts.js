@@ -47,20 +47,31 @@ export function paceChart(points, { w = 340, h = 128, monthly = false, forecast:
     const anchor = i === 0 ? 'start' : i === lastIndex ? 'end' : 'middle';
     return `<text x="${f(x(i))}" y="${h - 5}" class="tick ${p.day === todayISO() ? 'strong' : ''}" text-anchor="${anchor}">${label}</text>`;
   }).join('');
-  const labels = [...markers].sort((a, b) => a.dayIndex - b.dayIndex).map((marker, i) => {
+  const markerGroups = new Map();
+  for (const marker of markers) {
     const pointIndex = points.findIndex((p) => p.day === marker.day);
     const point = points[pointIndex];
-    if (!point || point.future) return '';
-    const pointX = f(x(pointIndex)), pointY = f(y(point.cumulative));
-    const labelX = f(pad.l + iw * (i + 0.5) / markers.length);
-    const labelY = i % 2 ? 35 : 13;
-    const category = marker.category.length > 12 ? marker.category.slice(0, 11) + '…' : marker.category;
-    return `<g class="pace-over" data-act="paceDay" data-cat="${esc(marker.category)}" data-day="${esc(marker.day)}" role="button" tabindex="0" aria-label="Show ${esc(marker.category)} purchases on ${esc(marker.day)}">
-      <title>${esc(marker.category)}: ${money(marker.amount)} spent on ${point.day}. Click to view purchases.</title>
-      <circle cx="${pointX}" cy="${pointY}" r="5"/>
-      <text x="${pointX}" y="${pointY - 9}" text-anchor="middle">${esc(category)} ${compact(marker.amount)}</text>
-    </g>`;
-  }).join('');
+    if (!point || point.future) continue;
+    if (!markerGroups.has(marker.category)) markerGroups.set(marker.category, []);
+    markerGroups.get(marker.category).push({ marker, point, pointIndex, pointX: f(x(pointIndex)), pointY: f(y(point.cumulative)) });
+  }
+  const groups = [...markerGroups.entries()].sort((a, b) =>
+    Math.min(...a[1].map((item) => item.pointIndex)) - Math.min(...b[1].map((item) => item.pointIndex)));
+  const leaderPaths = [], markerDots = [], categoryLabels = [];
+  groups.forEach(([categoryName, items], groupIndex) => {
+    const labelX = f(pad.l + iw * (groupIndex + 0.5) / groups.length);
+    const labelY = groupIndex % 2 ? 35 : 13;
+    const label = categoryName.length > 12 ? categoryName.slice(0, 11) + '.' : categoryName;
+    const overAmount = Math.max(0, ...items.map(({ marker }) => Number(marker.overAmount) || 0));
+    categoryLabels.push(`<g class="pace-category-label"><text x="${labelX}" y="${labelY}" text-anchor="middle">${esc(label)} ${compact(overAmount)}</text></g>`);
+    for (const { marker, point, pointX, pointY } of items) {
+      leaderPaths.push(`<path d="M${labelX},${labelY + 4}L${pointX},${pointY - 5}"/>`);
+      markerDots.push(`<g class="pace-over" data-act="paceDay" data-cat="${esc(marker.category)}" data-day="${esc(marker.day)}" role="button" tabindex="0" aria-label="Show ${esc(marker.category)} purchases on ${esc(marker.day)}">
+        <title>${esc(marker.category)}: ${money(marker.amount)} spent on ${point.day}. Click to view purchases.</title>
+        <circle cx="${pointX}" cy="${pointY}" r="5"/>
+      </g>`);
+    }
+  });
   return `<svg class="chart" viewBox="0 0 ${w} ${h}" role="img" aria-label="Cumulative spending and target for the selected ${monthly ? 'month' : 'week'}">
     <line x1="${pad.l}" x2="${w - pad.r}" y1="${f(y(0))}" y2="${f(y(0))}" class="axis"/>
     <path d="${ideal}" class="ideal"/>
@@ -69,7 +80,9 @@ export function paceChart(points, { w = 340, h = 128, monthly = false, forecast:
     ${line ? `<path d="${line}" fill="none" stroke="${tone}" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round" class="draw"/>` : ''}
     ${last ? `<circle cx="${f(x(past.length - 1))}" cy="${f(y(last.cumulative))}" r="4.5" fill="var(--card)" stroke="${tone}" stroke-width="2.6"/>` : ''}
     ${last ? `<text x="${f(x(past.length - 1))}" y="${f(y(last.cumulative) - 9)}" class="tick strong" text-anchor="${past.length <= points.length / 4 ? 'start' : past.length >= points.length * .75 ? 'end' : 'middle'}">${compact(last.cumulative)}</text>` : ''}
-    ${labels}
+    <g class="pace-leaders" aria-hidden="true">${leaderPaths.join('')}</g>
+    ${categoryLabels.join('')}
+    ${markerDots.join('')}
     ${ticks}
   </svg>`;
 }

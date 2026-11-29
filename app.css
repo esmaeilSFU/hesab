@@ -687,11 +687,11 @@ main#view[data-tab="insights"] { gap: 10px; }
 .month-status { padding-inline: 0; margin-top: 4px; }
 .month-status.good, .month-status.warn, .month-status.bad { background: transparent; }
 .month-status.neutral { color: var(--muted); }
-.pace-over path { fill: none; stroke: var(--bad); stroke-width: 1; stroke-dasharray: 2 2; opacity: .72; }
+.pace-leaders path { fill: none; stroke: var(--bad); stroke-width: .85; stroke-dasharray: 2 2; opacity: .62; }
 .pace-over circle { fill: var(--bad); stroke: var(--surface); stroke-width: 1; }
-.pace-over text { fill: var(--bad); font-size: 10px; font-weight: 700; paint-order: stroke; stroke: var(--surface); stroke-width: 4; stroke-linejoin: round; }
+.pace-category-label text { fill: var(--bad); font-size: 10px; font-weight: 700; paint-order: stroke; stroke: var(--surface); stroke-width: 4; stroke-linejoin: round; }
 .pace-over { cursor: pointer; }
-.pace-over:focus-visible text { text-decoration: underline; }
+.pace-over:focus-visible circle { stroke-width: 2; }
 .pace-detail { margin-top: 8px; padding: 8px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
 .pace-detail-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px; font-size: 13px; }
 .pace-detail-head button { width: 28px; height: 28px; display: grid; place-items: center; border-radius: 50%; background: var(--fill); }
