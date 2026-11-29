@@ -1081,10 +1081,14 @@ function paceOverMarkers(over, dailyByCategory, days) {
 
 function paceSelectionPanel(from, to) {
   const selection = state.paceSelection;
-  if (!selection || selection.day < from || selection.day > to) return '';
-  const items = newestFirst().filter((entry) => entry.category === selection.category && entry.date === selection.day);
-  return `<section class="pace-detail"><div class="pace-detail-head"><b>${esc(selection.category)} · ${shortDate(selection.day)}</b><button type="button" data-act="paceClose" aria-label="Close details">${icon('close', 16, 2.4)}</button></div>
-    ${items.length ? items.map((entry) => txRow(entry)).join('') : '<p class="hint">No purchases on this day.</p>'}</section>`;
+  if (!selection) return '';
+  if (selection.day && (selection.day < from || selection.day > to)) return '';
+  const days = selection.days ? new Set(selection.days) : null;
+  const items = newestFirst().filter((entry) => entry.category === selection.category &&
+    (selection.day ? entry.date === selection.day : days?.has(entry.date)));
+  const period = selection.day ? shortDate(selection.day) : `${days?.size || 0} over-spending day${days?.size === 1 ? '' : 's'}`;
+  return `<section class="pace-detail"><div class="pace-detail-head"><b>${esc(selection.category)} · ${period}</b><button type="button" data-act="paceClose" aria-label="Close details">${icon('close', 16, 2.4)}</button></div>
+    ${items.length ? items.map((entry) => txRow(entry, { date: !selection.day })).join('') : '<p class="hint">No purchases on the selected over-spending days.</p>'}</section>`;
 }
 
 function weekGuide(lines, over, { elapsed, daysLeft, forecast, spent, available, remaining }) {
@@ -1993,6 +1997,7 @@ document.addEventListener('click', (ev) => {
     case 'markPaid': markPaid(t.dataset.cat, t.dataset.ym); break;
     case 'catTx': categoryEntries(t.dataset.cat, t.dataset.from, t.dataset.to); break;
     case 'paceDay': state.paceSelection = { category: t.dataset.cat, day: t.dataset.day }; render(); break;
+    case 'paceCategory': state.paceSelection = { category: t.dataset.cat, days: (t.dataset.days || '').split(',').filter(Boolean) }; render(); break;
     case 'paceClose': state.paceSelection = null; render(); break;
     case 'tab': state.tab = t.dataset.tab; render(); window.scrollTo({ top: 0 }); break;
     case 'filter': state.filter = t.dataset.f; render(); break;
@@ -2009,7 +2014,7 @@ document.addEventListener('click', (ev) => {
 });
 
 document.addEventListener('keydown', (ev) => {
-  const button = ev.target.closest('.pace-over[data-act], .donut circle[data-act]');
+  const button = ev.target.closest('.pace-over[data-act], .pace-category-label[data-act], .donut circle[data-act]');
   if (!button || !['Enter', ' '].includes(ev.key)) return;
   ev.preventDefault();
   button.dispatchEvent(new MouseEvent('click', { bubbles: true }));

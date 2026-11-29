@@ -63,7 +63,10 @@ export function paceChart(points, { w = 340, h = 128, monthly = false, forecast:
     const labelY = groupIndex % 2 ? 35 : 13;
     const label = categoryName.length > 12 ? categoryName.slice(0, 11) + '.' : categoryName;
     const overAmount = Math.max(0, ...items.map(({ marker }) => Number(marker.overAmount) || 0));
-    categoryLabels.push(`<g class="pace-category-label"><text x="${labelX}" y="${labelY}" text-anchor="middle">${esc(label)} ${compact(overAmount)}</text></g>`);
+    const days = [...new Set(items.map(({ marker }) => marker.day))];
+    categoryLabels.push(`<g class="pace-category-label" data-act="paceCategory" data-cat="${esc(categoryName)}" data-days="${days.join(',')}" role="button" tabindex="0" aria-label="Show ${esc(categoryName)} overspending purchases">
+      <text x="${labelX}" y="${labelY}" text-anchor="middle">${esc(label)} ${compact(overAmount)}</text>
+    </g>`);
     for (const { marker, point, pointX, pointY } of items) {
       leaderPaths.push(`<path d="M${labelX},${labelY + 4}L${pointX},${pointY - 5}"/>`);
       markerDots.push(`<g class="pace-over" data-act="paceDay" data-cat="${esc(marker.category)}" data-day="${esc(marker.day)}" role="button" tabindex="0" aria-label="Show ${esc(marker.category)} purchases on ${esc(marker.day)}">

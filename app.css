@@ -690,6 +690,8 @@ main#view[data-tab="insights"] { gap: 10px; }
 .pace-leaders path { fill: none; stroke: var(--bad); stroke-width: .85; stroke-dasharray: 2 2; opacity: .62; }
 .pace-over circle { fill: var(--bad); stroke: var(--surface); stroke-width: 1; }
 .pace-category-label text { fill: var(--bad); font-size: 10px; font-weight: 700; paint-order: stroke; stroke: var(--surface); stroke-width: 4; stroke-linejoin: round; }
+.pace-category-label { cursor: pointer; }
+.pace-category-label:focus-visible text { text-decoration: underline; }
 .pace-over { cursor: pointer; }
 .pace-over:focus-visible circle { stroke-width: 2; }
 .pace-detail { margin-top: 8px; padding: 8px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
