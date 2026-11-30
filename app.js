@@ -28,6 +28,7 @@ const state = {
   snapshot: null,
   engine: null,
   tab: 'insights',
+  settingsPage: 'home',
   week: 1,
   month: 0,
   insights: 'month',
@@ -660,7 +661,7 @@ function render() {
   document.body.classList.toggle('on-lists', state.tab === 'lists');
   document.body.classList.toggle('view-only', isViewOnly());
   const html = state.tab === 'activity' ? activityView() : state.tab === 'lists' ? lists.view(header) : state.tab === 'settings' ? null : insightsView();
-  if (state.tab === 'settings') settingsSheet({ asPage: true });
+  if (state.tab === 'settings') settingsSheet({ asPage: true, page: state.settingsPage });
   else view().innerHTML = html;
   view().dataset.tab = state.tab;
   renderInstallBanner();
@@ -893,10 +894,14 @@ function insightsWeek() {
     </div>
   </section>
   <section class="card period-categories">
-    <div class="card-h"><h2>By category</h2><span class="legend"><i class="lg-square"></i>Spent <i class="lg-overage"></i>Over <i class="lg-target"></i>Weekly target
-      ${carried > 0.005 ? '<i class="lg-adjusted"></i>Adj.' : ''}</span></div>
+    <div class="card-h"><h2>By category</h2></div>
     ${chart.weekCategories(lines, { from: days[0], to: days.at(-1) })}
-    <p class="hint">Green shows spending within target; red shows only the amount over.${carried > 0.005 ? ' Amber marks the adjusted target after carry over.' : ''}</p>
+    <div class="category-legend" aria-label="Category chart legend">
+      <span><i class="category-legend-within"></i>Within</span>
+      <span><i class="category-legend-over"></i>Over</span>
+      <span><i class="category-legend-target"></i>Target</span>
+      ${carried > 0.005 ? '<span><i class="category-legend-adjusted"></i>Adj.</span>' : ''}
+    </div>
   </section>
   ${guideCard(weekGuide(lines, over, { elapsed, daysLeft, forecast, ...sum }))}
   <section class="card list">
@@ -1087,7 +1092,7 @@ function paceSelectionPanel(from, to) {
   const items = newestFirst().filter((entry) => entry.category === selection.category &&
     (selection.day ? entry.date === selection.day : days?.has(entry.date)));
   const period = selection.day ? shortDate(selection.day) : `${days?.size || 0} over-spending day${days?.size === 1 ? '' : 's'}`;
-  return `<section class="pace-detail"><div class="pace-detail-head"><b>${esc(selection.category)} · ${period}</b><button type="button" data-act="paceClose" aria-label="Close details">${icon('close', 16, 2.4)}</button></div>
+  return `<section class="pace-detail" role="dialog" aria-modal="false" aria-label="${esc(selection.category)} purchase details"><div class="pace-detail-head"><b>${esc(selection.category)} · ${period}</b><button type="button" data-act="paceClose" aria-label="Close details">${icon('close', 16, 2.4)}</button></div>
     ${items.length ? items.map((entry) => txRow(entry, { date: !selection.day })).join('') : '<p class="hint">No purchases on the selected over-spending days.</p>'}</section>`;
 }
 
@@ -1570,7 +1575,7 @@ function enableReorder(list, onDone) {
 const KIND_LABEL = { variable: 'Spending', fixed: 'Bill', invest: 'Invest', income: 'Income' };
 const KIND_GROUP = { variable: 'Weekly spending', fixed: 'Bill', invest: 'Invest', income: 'Income' };
 
-function settingsSheet({ showConnect = false, asPage = state.tab === 'settings' } = {}) {
+function settingsSheet({ showConnect = false, asPage = state.tab === 'settings', page = state.settingsPage } = {}) {
   const e = state.engine, m = mode();
   const editable = canEditCategories(), local = isLocal();
   const cats = categories();
@@ -1611,72 +1616,61 @@ function settingsSheet({ showConnect = false, asPage = state.tab === 'settings' 
       ${editable ? `<button class="txt-btn add-cat" data-cat-new="${gr.k}">${icon('plus', 16, 2.4)} ${gr.add}</button>` : ''}`;
   }).join('');
 
-  const html = `
-    ${asPage ? '<header class="hdr settings-header"><div class="hdr-row"><div><p class="eyebrow">YOUR BUDGET</p><h1>You</h1></div></div></header>' : '<div class="sheet-h"><span style="width:56px"></span><b>Settings</b><button class="txt-btn" data-close>Done</button></div>'}
-    <div class="${asPage ? 'settings-scroll' : 'sheet-scroll'}">
-      <h3 class="grp">Where your data lives</h3>
-      <div class="card src-list">
-        ${sourceRow('local', 'On this device', 'Free and private. No account needed.', 'phone')}
-        ${sourceRow('google', 'Google Sheet', 'Sign in with Google. Syncs across your devices.', 'sync')}
-      </div>
-      ${isGoogle() ? `<div class="card form g-panel">
-        <div class="row"><span>Sheet</span><b class="ellip">${esc(state.snapshot?.sheet?.title || gSheet?.name || '—')}</b></div>
-        <div class="row"><span>Status</span><b class="${g.hasToken() ? 'pos' : 'neg'}">${g.hasToken() ? (pendingCount() ? `${pendingCount()} waiting to sync` : 'Signed in') : 'Signed out'}</b></div>
-        ${g.hasToken() ? '<button class="row act" data-g="sync">' + icon('sync', 18) + '<span>Sync now</span></button>' : '<button class="row act" data-g="signin">' + icon('sync', 18) + '<span>Sign in with Google</span></button>'}
-        ${isViewOnly() ? `<div class="row"><span>Access</span><b>View only</b></div>` : g.hasToken() ? `<button class="row act" data-g="share">${icon('user', 18)}<span>Share this budget</span></button>` : ''}
-        <button class="row act" data-g="change">${icon('list', 18)}<span>Use a different sheet</span></button>
-        ${state.snapshot?.sheet?.id ? `<a class="row act" href="https://docs.google.com/spreadsheets/d/${esc(state.snapshot.sheet.id)}/edit" target="_blank" rel="noopener">${icon('note', 18)}<span>Open the sheet in Google Sheets</span></a>` : ''}
-      </div>` : ''}
-      ${isViewOnly() || isDemo() ? '' : '<button class="txt-btn small center" id="joinOther">' + icon('user', 16) + ' Join a budget someone shared with me</button>'}
-      ${m === 'sheet' || showConnect ? '' : '<button class="txt-btn small center" id="showScript">Advanced: connect with an Apps Script link</button>'}
-      <div id="sheetForm" ${m === 'sheet' || showConnect ? '' : 'hidden'}>
-        <div class="card form">
-          <label><span>Script URL</span><input id="sUrl" type="url" inputmode="url" placeholder="https://script.google.com/macros/s/…/exec" value="${esc(store.get(LS.url) || '')}" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
-          <label><span>Token</span><input id="sTok" type="password" placeholder="From setupToken() in Apps Script" value="${esc(store.get(LS.token) || '')}" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
-        </div>
-        <p class="hint">${m === 'sheet' ? `Connected · ${state.snapshot.transactions.length} transactions` : 'Deploy Code.gs from your sheet as a Web app, then paste its URL and token.'}</p>
-        <button class="primary" id="connect">${m === 'sheet' ? 'Save & reconnect' : 'Connect'}</button>
-      </div>
-      ${isDemo() ? '<p class="hint">You are looking at sample data. Pick where to keep your own budget above.</p>' : ''}
-
-      ${catGroups}
-      ${editable ? '<p class="hint">Drag ⋮⋮ to change the order. Tap a name to rename it, move it to another group, or delete it.</p>' : ''}
-      <p class="hint">${isRemote() && !editable ? 'Budget changes are written to the Budget tab of your sheet. Categories come from its Categories tab.' : isGoogle() ? 'Changes are saved to your Google Sheet.' : ''}</p>
-
-      ${isDemo() ? '' : `<h3 class="grp">Backup & moving phones</h3>
-      <div class="card form">
-        <button class="row act" id="backupSave">${icon('shield', 18)}<span>Save full backup</span></button>
-        ${local ? `<label class="row act">${icon('sync', 18)}<span>Restore from backup</span><input type="file" id="backupLoad" accept=".json,application/json" hidden></label>` : ''}
-        <button class="row act" id="exportCsv">${icon('note', 18)}<span>Export CSV</span></button>
-        ${local ? `<label class="row act">${icon('list', 18)}<span>Import CSV</span><input type="file" id="importCsv" accept=".csv,text/csv" hidden></label>` : ''}
-      </div>
-      <p class="hint">${local ? '<b>Full backup</b> keeps everything (entries, categories and budgets). Use it to move to a new phone: save it here, then on the new phone choose <b>Restore from backup</b>. CSV is for spreadsheets and bank exports.' : 'Save every entry, category and budget as a backup file, or download entries as CSV.'}</p>`}
-
-      <h3 class="grp">Install on a phone</h3>
-      <div class="card install-card">${install.installGuideHTML({ showQR: true })}</div>
-      <p class="hint">Share this link with anyone. Each person's data stays on their own phone.</p>
-
-      <h3 class="grp">About</h3>
-      <div class="card form">
-        <div class="row"><span>Budget year</span><b>${e.year}</b></div>
-        <div class="row"><span>Weeks</span><b>Mon – Sun · ${e.weeks} this year</b></div>
-      </div>
-      <h3 class="grp">Updates & privacy</h3>
-      <div class="card form">
-        ${track.signedUpEmail()
-          ? `<div class="row"><span>Updates</span><b class="muted ellip">${esc(track.signedUpEmail())}</b></div>`
-          : `<label><span>Email</span><input id="upEmail" type="email" inputmode="email" autocomplete="email" placeholder="you@example.com"></label>
-             <button class="row act" id="upSend">${icon('check', 18)}<span>Email me about new features</span></button>`}
-        <label class="row toggle"><span>Share anonymous usage stats</span><input type="checkbox" id="anaToggle" ${track.analyticsOn() ? 'checked' : ''}></label>
-        <a class="row act" href="home.html" target="_blank" rel="noopener">${icon('sparkle', 18)}<span>About Hesab</span></a>
-        <a class="row act" href="privacy.html" target="_blank" rel="noopener">${icon('shield', 18)}<span>Privacy policy</span></a>
-      </div>
-      <p class="hint">Your email is optional and only used for occasional Hesab news. Usage stats are anonymous: never your money, entries or name.</p>
-      ${local ? '<button class="txt-btn bad center" id="eraseAll">Erase all data on this device</button>' : ''}
-      ${isRemote() ? '<button class="txt-btn bad center" id="disconnect">Disconnect Google Sheet</button>' : ''}
-      <div class="about"><img class="light-only" src="hesab-lockup-dark.svg" alt="Hesab"><img class="dark-only" src="hesab-lockup-light.svg" alt="Hesab"><span>Version ${esc(track.VERSION)}</span></div>
-    </div>`;
-
+  const activePage = showConnect ? 'data' : page;
+  const settingsRow = (id, title, detail, ic) => `<button type="button" class="settings-navrow" data-act="settingsPage" data-page="${id}">
+    <span class="settings-nav-icon">${icon(ic, 20)}</span><span class="settings-nav-copy"><b>${title}</b><small>${detail}</small></span>${icon('right', 17)}</button>`;
+  const homePage = `
+    <div class="card settings-account"><span class="settings-account-mark">${icon('gear', 22)}</span><span><b>Hesab budget</b><small>${isLocal() ? 'On this device · Private' : isGoogle() ? 'Synced with Google Sheets' : isDemo() ? 'Sample budget' : 'Connected budget'}</small></span></div>
+    <h3 class="grp">Budget</h3><div class="card settings-navlist">${settingsRow('budget', 'Budget setup', 'Spending, bills, investments and income', 'list')}</div>
+    <h3 class="grp">Data</h3><div class="card settings-navlist">${settingsRow('data', 'Data & sync', 'Choose where your budget is saved', 'sync')}${settingsRow('backup', 'Backup & import', 'Move or export your budget', 'shield')}</div>
+    <h3 class="grp">Preferences</h3><div class="card settings-navlist">${settingsRow('privacy', 'Updates & privacy', 'Email updates and anonymous usage stats', 'shield')}${settingsRow('about', 'Install & about', 'Install help, app information and version', 'sparkle')}</div>
+    ${isDemo() ? '' : `<h3 class="grp">Danger zone</h3><div class="card settings-navlist danger-nav">${settingsRow('data', isRemote() ? 'Disconnect or change data source' : 'Erase local budget', isRemote() ? 'Manage your connected sheet' : 'Remove data from this device', 'close')}</div>`}`;
+  const dataPage = `
+    <h3 class="grp">Where your data lives</h3><div class="card src-list">
+      ${sourceRow('local', 'On this device', 'Free and private. No account needed.', 'phone')}
+      ${sourceRow('google', 'Google Sheet', 'Sign in with Google. Syncs across your devices.', 'sync')}
+    </div>
+    ${isGoogle() ? `<div class="card form g-panel">
+      <div class="row"><span>Sheet</span><b class="ellip">${esc(state.snapshot?.sheet?.title || gSheet?.name || '-')}</b></div>
+      <div class="row"><span>Status</span><b class="${g.hasToken() ? 'pos' : 'neg'}">${g.hasToken() ? (pendingCount() ? `${pendingCount()} waiting to sync` : 'Signed in') : 'Signed out'}</b></div>
+      ${g.hasToken() ? '<button class="row act" data-g="sync">' + icon('sync', 18) + '<span>Sync now</span></button>' : '<button class="row act" data-g="signin">' + icon('sync', 18) + '<span>Sign in with Google</span></button>'}
+      ${isViewOnly() ? '<div class="row"><span>Access</span><b>View only</b></div>' : g.hasToken() ? `<button class="row act" data-g="share">${icon('user', 18)}<span>Share this budget</span></button>` : ''}
+      <button class="row act" data-g="change">${icon('list', 18)}<span>Use a different sheet</span></button>
+      ${state.snapshot?.sheet?.id ? `<a class="row act" href="https://docs.google.com/spreadsheets/d/${esc(state.snapshot.sheet.id)}/edit" target="_blank" rel="noopener">${icon('note', 18)}<span>Open in Google Sheets</span></a>` : ''}
+      <button class="txt-btn bad center" id="disconnect">Disconnect Google Sheet</button>
+    </div>` : isRemote() ? '<button class="txt-btn bad center" id="disconnect">Disconnect data source</button>' : ''}
+    ${isViewOnly() || isDemo() ? '' : '<button class="txt-btn small center" id="joinOther">' + icon('user', 16) + ' Join a budget someone shared with me</button>'}
+    ${m === 'sheet' || showConnect ? '' : '<button class="txt-btn small center" id="showScript">Advanced: connect with an Apps Script link</button>'}
+    <div id="sheetForm" ${m === 'sheet' || showConnect ? '' : 'hidden'}><div class="card form">
+      <label><span>Script URL</span><input id="sUrl" type="url" inputmode="url" placeholder="https://script.google.com/macros/s/./exec" value="${esc(store.get(LS.url) || '')}" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+      <label><span>Token</span><input id="sTok" type="password" placeholder="From setupToken() in Apps Script" value="${esc(store.get(LS.token) || '')}" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+    </div><p class="hint">${m === 'sheet' ? `Connected · ${state.snapshot.transactions.length} transactions` : 'Deploy Code.gs from your sheet as a Web app, then paste its URL and token.'}</p><button class="primary" id="connect">${m === 'sheet' ? 'Save & reconnect' : 'Connect'}</button></div>
+    ${isDemo() ? '<p class="hint">You are looking at sample data. Pick where to keep your own budget.</p>' : ''}
+    ${local ? '<button class="txt-btn bad center" id="eraseAll">Erase all data on this device</button>' : ''}`;
+  const budgetPage = `<p class="hint">Set up each part of your budget below.</p>${catGroups}
+    ${editable ? '<p class="hint">Drag to reorder. Tap a category name to rename, move or delete it.</p>' : ''}
+    <p class="hint">${isRemote() && !editable ? 'Budget changes are written to the Budget tab of your sheet. Categories come from its Categories tab.' : isGoogle() ? 'Changes are saved to your Google Sheet.' : ''}</p>`;
+  const backupPage = `${isDemo() ? '<p class="hint">Backups are available after you choose where to keep your own budget.</p>' : `<h3 class="grp">Backup & moving phones</h3><div class="card form">
+      <button class="row act" id="backupSave">${icon('shield', 18)}<span>Save full backup</span></button>
+      ${local ? `<label class="row act">${icon('sync', 18)}<span>Restore from backup</span><input type="file" id="backupLoad" accept=".json,application/json" hidden></label>` : ''}
+      <button class="row act" id="exportCsv">${icon('note', 18)}<span>Export CSV</span></button>
+      ${local ? `<label class="row act">${icon('list', 18)}<span>Import CSV</span><input type="file" id="importCsv" accept=".csv,text/csv" hidden></label>` : ''}
+    </div><p class="hint">${local ? '<b>Full backup</b> keeps entries, categories and budgets. Save it here, then restore it on the new phone. CSV is for spreadsheets and bank exports.' : 'Save a full backup, or download entries as CSV.'}</p>`}`;
+  const privacyPage = `<h3 class="grp">Updates & privacy</h3><div class="card form">
+      ${track.signedUpEmail() ? `<div class="row"><span>Updates</span><b class="muted ellip">${esc(track.signedUpEmail())}</b></div>` : `<label><span>Email</span><input id="upEmail" type="email" inputmode="email" autocomplete="email" placeholder="you@example.com"></label><button class="row act" id="upSend">${icon('check', 18)}<span>Email me about new features</span></button>`}
+      <label class="row toggle"><span>Share anonymous usage stats</span><input type="checkbox" id="anaToggle" ${track.analyticsOn() ? 'checked' : ''}></label>
+      <a class="row act" href="privacy.html" target="_blank" rel="noopener">${icon('shield', 18)}<span>Privacy policy</span></a>
+    </div><p class="hint">Your email is optional and only used for occasional Hesab news. Usage stats are anonymous: never your money, entries or name.</p>`;
+  const aboutPage = `<h3 class="grp">Install on a phone</h3><div class="card install-card">${install.installGuideHTML({ showQR: true })}</div>
+    <p class="hint">Share this link with anyone. Each person's data stays on their own phone.</p>
+    <h3 class="grp">About Hesab</h3><div class="card form"><div class="row"><span>Budget year</span><b>${e.year}</b></div><div class="row"><span>Weeks</span><b>Mon - Sun · ${e.weeks} this year</b></div>
+    <a class="row act" href="home.html" target="_blank" rel="noopener">${icon('sparkle', 18)}<span>About Hesab</span></a><div class="row"><span>Version</span><b>${esc(track.VERSION)}</b></div></div>`;
+  const titles = { home: 'Settings', budget: 'Budget setup', data: 'Data & sync', backup: 'Backup & import', privacy: 'Updates & privacy', about: 'Install & about' };
+  const pageContent = ({ home: homePage, budget: budgetPage, data: dataPage, backup: backupPage, privacy: privacyPage, about: aboutPage })[activePage] || homePage;
+  const html = `${asPage
+    ? `<header class="hdr settings-header">${activePage === 'home' ? `<div class="hdr-row"><div><p class="eyebrow">YOUR BUDGET</p><h1>Settings</h1></div></div>` : `<button type="button" class="settings-back" data-act="settingsBack">‹ <span>Settings</span></button><h1>${titles[activePage]}</h1>`}</header>`
+    : '<div class="sheet-h"><span style="width:56px"></span><b>Settings</b><button class="txt-btn" data-close>Done</button></div>'}
+    <div class="${asPage ? 'settings-scroll' : 'sheet-scroll'}">${pageContent}</div>`;
   const onMount = (wrap) => {
       wrap.querySelectorAll('[data-src]').forEach((b) => b.addEventListener('click', () => {
         const target = b.dataset.src;
@@ -1709,7 +1703,7 @@ function settingsSheet({ showConnect = false, asPage = state.tab === 'settings' 
       });
       $('#anaToggle', wrap)?.addEventListener('change', (ev) => { track.setAnalytics(ev.target.checked); toast(ev.target.checked ? 'Thanks for helping improve Hesab' : 'Usage stats turned off'); });
 
-      $('#connect', wrap).addEventListener('click', async (ev) => {
+      $('#connect', wrap)?.addEventListener('click', async (ev) => {
         const url = $('#sUrl', wrap).value.trim(), token = $('#sTok', wrap).value.trim();
         if (!/^https:\/\/script\.google(usercontent)?\.com\//.test(url)) { toast('Paste the Web app URL from Apps Script (it ends with /exec).', 'bad'); return; }
         if (!token) { toast('Paste the token from setupToken().', 'bad'); return; }
@@ -1954,7 +1948,9 @@ document.addEventListener('click', (ev) => {
     if (tab) {
       // tapping Lists again while a list is open goes back to all lists
       if (tab.dataset.tab === 'lists' && (state.tab !== 'lists' || lists.isOpen())) lists.close();
-      state.tab = tab.dataset.tab; render(); window.scrollTo({ top: 0 });
+      state.tab = tab.dataset.tab;
+      if (state.tab === 'settings') state.settingsPage = 'home';
+      render(); window.scrollTo({ top: 0 });
     }
     const bar = ev.target.closest('#weekBars .wbar');
     if (bar) { state.week = Number(bar.dataset.week); render(); }
@@ -1965,7 +1961,9 @@ document.addEventListener('click', (ev) => {
   const act = t.dataset.act, e = state.engine;
   if (!e && !['start', 'sample', 'connectSheet', 'connectGoogle', 'installGuide', 'shareLink'].includes(act)) return;
   switch (act) {
-    case 'settings': state.tab = 'settings'; render(); window.scrollTo({ top: 0 }); break;
+    case 'settings': state.tab = 'settings'; state.settingsPage = 'home'; render(); window.scrollTo({ top: 0 }); break;
+    case 'settingsPage': state.settingsPage = t.dataset.page; render(); window.scrollTo({ top: 0 }); break;
+    case 'settingsBack': state.settingsPage = 'home'; render(); window.scrollTo({ top: 0 }); break;
     case 'welcome': store.set(LS.mode, null); state.snapshot = null; state.engine = null; render(); window.scrollTo({ top: 0 }); break;
     case 'start': startFresh(); break;
     case 'installGuide': installSheet(); break;
@@ -1973,7 +1971,7 @@ document.addEventListener('click', (ev) => {
     case 'dismissInstall': install.dismissBanner(); renderInstallBanner(); break;
     case 'shareLink': install.shareLink().then((r) => r === 'copied' && toast('Link copied')); break;
     case 'sample': useMode('demo', demoSnapshot()); break;
-    case 'connectSheet': setSnapshot(starterSnapshot()); state.tab = 'settings'; render(); settingsSheet({ showConnect: true, asPage: true }); window.scrollTo({ top: 0 }); break;
+    case 'connectSheet': setSnapshot(starterSnapshot()); state.tab = 'settings'; state.settingsPage = 'data'; render(); settingsSheet({ showConnect: true, asPage: true }); window.scrollTo({ top: 0 }); break;
     case 'connectGoogle': if (!state.engine) setSnapshot(starterSnapshot()); googleSheetChooser(); break;
     case 'gsignin': g.signIn({ after: 'sync' }); break;
     case 'sync': refresh(); break;
@@ -1999,7 +1997,7 @@ document.addEventListener('click', (ev) => {
     case 'paceDay': state.paceSelection = { category: t.dataset.cat, day: t.dataset.day }; render(); break;
     case 'paceCategory': state.paceSelection = { category: t.dataset.cat, days: (t.dataset.days || '').split(',').filter(Boolean) }; render(); break;
     case 'paceClose': state.paceSelection = null; render(); break;
-    case 'tab': state.tab = t.dataset.tab; render(); window.scrollTo({ top: 0 }); break;
+    case 'tab': state.tab = t.dataset.tab; if (state.tab === 'settings') state.settingsPage = 'home'; render(); window.scrollTo({ top: 0 }); break;
     case 'filter': state.filter = t.dataset.f; render(); break;
     case 'insights': state.insights = t.dataset.m; render(); window.scrollTo({ top: 0 }); break;
     case 'carry': {
@@ -2077,3 +2075,4 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
   track.ping(mode());
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 })();
+

@@ -144,7 +144,9 @@ export function weekCategories(lines, { from = '', to = '' } = {}) {
       return `<button type="button" class="category-column" data-act="catTx" data-cat="${esc(label)}" data-from="${esc(from)}" data-to="${esc(to)}" title="${esc(label)}: ${details}" aria-label="Show ${esc(label)} transactions, ${details}">
         <div class="category-track" aria-hidden="true">
           <i class="category-target" style="--height:${100 * Math.max(0, line.target) / max}%"></i>
+          <b class="category-target-label" style="--height:${100 * Math.max(0, line.target) / max}%">${compact(line.target)}</b>
           ${adjusted ? `<i class="category-target adjusted" style="--height:${100 * target / max}%"></i>` : ''}
+          ${adjusted ? `<b class="category-target-label adjusted" style="--height:${100 * target / max}%">${compact(target)}</b>` : ''}
           ${withinTarget > 0 ? `<i class="category-spent" style="--height:${100 * withinTarget / max}%"></i>` : ''}
           ${overTarget > 0 ? `<i class="category-spent-over" style="--bottom:${100 * withinTarget / max}%;--height:${100 * overTarget / max}%"></i>` : ''}
           <b class="category-amount ${tone}" style="--height:${100 * spent / max}%">${compact(line.spent)}</b>
