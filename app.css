@@ -801,4 +801,9 @@ main#view[data-tab="insights"] { gap: 10px; }
   .category-column > span:not(.chart-sr) { writing-mode: vertical-rl; transform: rotate(180deg); justify-self: center; align-self: start; white-space: nowrap; }
   .category-column small { display: none; }
   .category-amount { font-size: 8px; }
+  .category-amount:not(.over) { display: none; }
+  .category-target { width: 56%; }
+  .category-target-label { left: 78%; bottom: var(--height); transform: translateY(50%); font-size: 4.5px; padding: 0; }
+  .category-target.adjusted { width: 56%; }
+  .category-target-label.adjusted { left: 78%; }
 }
