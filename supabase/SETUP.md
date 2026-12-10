@@ -7,6 +7,7 @@ About 15 minutes, once. Until `config.js` has a URL and key, the app works as be
 1. Sign up at [supabase.com](https://supabase.com) and create a new project (Free plan).
    Pick the region closest to your users. Save the database password in your password manager.
 2. **SQL Editor → New query**: paste all of [`schema.sql`](schema.sql) and press **Run**. It should say *Success. No rows returned*.
+   The file is safe to run again: after pulling a newer version of Hesab, run it again to add new tables (for example the budget tables that keep budgets in accounts).
 
 ## 2. Connect the app
 

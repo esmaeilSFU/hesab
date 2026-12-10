@@ -9,6 +9,7 @@ let profile = null;
 let profileFor = null; // the user id the profile was loaded for
 let profileLoading = null;
 let ready = null;
+let started = false; // init() has found out whether someone is signed in
 const listeners = new Set();
 
 export const configured = () => !!(SUPABASE.url && SUPABASE.anonKey);
@@ -54,6 +55,7 @@ export function init() {
     });
     client.auth.onAuthStateChange((event, s) => {
       session = s;
+      if (event === 'INITIAL_SESSION') started = true;
       if (!s) { profile = null; profileFor = null; }
       emit(event);
       // Supabase calls must not be awaited inside this callback, so the profile loads just after it.
@@ -84,6 +86,11 @@ function loadProfile({ force = false } = {}) {
 // ───────────── who is signed in
 
 export const signedIn = () => !!session;
+/** False while the app is still finding out whether someone is signed in. */
+export const isStarted = () => started || !configured();
+export const userId = () => session?.user.id || null;
+/** The Supabase client for the budget tables (null until init() has finished). */
+export const db = () => client;
 
 /** The signed-in user, ready to show: name, email, photo, how they sign in. Null when signed out. */
 export function user() {

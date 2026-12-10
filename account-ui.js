@@ -4,7 +4,8 @@ import * as account from './account.js';
 import { esc } from './format.js';
 import { icon } from './icons.js';
 
-let ui = { openSheet: null, closeSheet: null, toast: null };
+let ui = { openSheet: null, closeSheet: null, toast: null,
+  beforeSignOut: () => true, afterSignOut: () => {}, deleteNote: () => '' };
 /** Gives this module the app's bottom-sheet and toast helpers. */
 export function setup(helpers) { ui = { ...ui, ...helpers }; }
 
@@ -62,7 +63,7 @@ export function page({ dataWhere = '' } = {}) {
     </div>
     <h3 class="grp">Danger zone</h3>
     <div class="card form"><button type="button" class="row act bad" id="acctDelete">${icon('trash', 18)}<span>Delete account</span></button></div>
-    <p class="hint">Deleting your account removes your profile from Hesab's servers. The budget saved on this device is not touched.</p>`;
+    <p class="hint">${esc(ui.deleteNote() ? 'Deleting your account removes your profile and the budget saved in it from Hesab\'s servers.' : 'Deleting your account removes your profile from Hesab\'s servers. The budget saved on this device is not touched.')}</p>`;
 }
 
 /** Wires up the Account page after it is on screen. */
@@ -80,13 +81,16 @@ export function mount(wrap) {
     nameInput.addEventListener('change', save);
   }
   $('#acctPassword', wrap)?.addEventListener('click', () => passwordSheet({ recovery: false }));
-  $('#acctSignOut', wrap)?.addEventListener('click', async () => {
-    try { await account.signOut(); ui.toast('Signed out'); } catch (err) { ui.toast(err.message, 'bad'); }
-  });
-  $('#acctSignOutAll', wrap)?.addEventListener('click', async () => {
-    if (!confirm('Sign out of Hesab on every phone and computer, including this one?')) return;
-    try { await account.signOut({ everywhere: true }); ui.toast('Signed out on all devices'); } catch (err) { ui.toast(err.message, 'bad'); }
-  });
+  const out = async (everywhere) => {
+    if (!ui.beforeSignOut({ everywhere })) return;
+    try {
+      await account.signOut({ everywhere });
+      ui.afterSignOut();
+      ui.toast(everywhere ? 'Signed out on all devices' : 'Signed out');
+    } catch (err) { ui.toast(err.message, 'bad'); }
+  };
+  $('#acctSignOut', wrap)?.addEventListener('click', () => out(false));
+  $('#acctSignOutAll', wrap)?.addEventListener('click', () => out(true));
   $('#acctDelete', wrap)?.addEventListener('click', () => deleteSheet());
 }
 
@@ -293,7 +297,7 @@ function deleteSheet() {
     <div class="sheet-scroll auth">
       <span class="auth-icon bad">${icon('alert', 28)}</span>
       <p class="auth-lead">This permanently deletes the Hesab account <b>${esc(u.email)}</b> and its profile. It can’t be undone.</p>
-      <p class="hint">Your budget on this device stays here. Save a backup first if you plan to stop using Hesab.</p>
+      <p class="hint">${esc(ui.deleteNote() || 'Your budget on this device stays here. Save a backup first if you plan to stop using Hesab.')}</p>
       <form id="delForm" novalidate>
         <div class="card form"><label><span>Type DELETE</span><input id="delWord" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="DELETE"></label></div>
         <p class="form-error" role="alert" hidden></p>
@@ -306,7 +310,7 @@ function deleteSheet() {
       ev.preventDefault();
       if (btn.disabled) return;
       const ok = await busy(wrap, btn, 'Deleting…', () => account.deleteAccount().then(() => true));
-      if (ok) { ui.closeSheet(); ui.toast('Your account was deleted'); }
+      if (ok) { ui.closeSheet(); ui.afterSignOut(); ui.toast('Your account was deleted'); }
     });
   } });
 }

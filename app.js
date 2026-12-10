@@ -11,6 +11,7 @@ import * as track from './track.js';
 import * as lists from './lists.js';
 import * as account from './account.js';
 import * as accountUI from './account-ui.js';
+import { CloudClient } from './cloud.js';
 
 // ───────────────────────────────────────────── state
 //
@@ -18,9 +19,10 @@ import * as accountUI from './account-ui.js';
 //   local  — on this device (default, free, no account)
 //   google — a Google Sheet in the user's Drive, signed in with Google
 //   sheet  — a Google Sheet through the user's own Apps Script link (advanced)
+//   cloud  — the Hesab account (Supabase), synced across devices
 //   demo   — sample data, never saved
 
-const LS = { mode: 'hesab.mode', url: 'hesab.url', token: 'hesab.token', cache: 'hesab.snapshot', synced: 'hesab.synced', queue: 'hesab.queue' };
+const LS = { mode: 'hesab.mode', url: 'hesab.url', token: 'hesab.token', cache: 'hesab.snapshot', synced: 'hesab.synced', queue: 'hesab.queue', cloudUser: 'hesab.cloudUser' };
 const store = {
   get(k) { try { return localStorage.getItem(k); } catch { return null; } },
   set(k, v) { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch {} },
@@ -47,8 +49,13 @@ const mode = () => store.get(LS.mode);
 const isDemo = () => mode() === 'demo';
 const isLocal = () => mode() === 'local';
 const isGoogle = () => mode() === 'google';
-const isRemote = () => mode() === 'sheet' || isGoogle();
-const canEditCategories = () => isLocal() || isDemo() || (isGoogle() && !!state.snapshot?.sheet?.template);
+const isCloud = () => mode() === 'cloud';
+const isRemote = () => mode() === 'sheet' || isGoogle() || isCloud();
+/** Data sources whose changes wait on the phone (offline or signed out) and are sent later. */
+const isQueued = () => isGoogle() || isCloud();
+/** Signed in to the data source, so changes can be sent now. */
+const canSend = () => (isGoogle() ? g.hasToken() : isCloud() ? account.signedIn() && account.userId() === store.get(LS.cloudUser) : true);
+const canEditCategories = () => isLocal() || isDemo() || isCloud() || (isGoogle() && !!state.snapshot?.sheet?.template);
 /** Monthly plans live in Budget column C; the legacy Apps Script backend can't write them. */
 const canEditPlans = () => mode() !== 'sheet';
 const MAX_SPENDING_CATS = 30; // the sheet's report tabs hold up to 30 spending categories
@@ -60,12 +67,19 @@ function viewOnlyStop() { if (!isViewOnly()) return false; toast('You can view t
 
 /** Shopping lists follow the budget: in Google Sheet mode they're saved in its "Lists" tab too. */
 function wireLists() {
-  const c = isGoogle() && g.hasToken() ? api() : null;
+  const c = (isGoogle() || isCloud()) && canSend() ? api() : null;
   lists.setRemote(c ? { pull: () => c.readLists(), push: (rows) => c.writeLists(rows), canWrite: !isViewOnly() } : null);
 }
 
 let sheetsClient = null;
+let cloudClient = null;
 const api = () => {
+  if (isCloud()) {
+    if (!account.configured()) return null;
+    const uid = store.get(LS.cloudUser);
+    if (!cloudClient || cloudClient.user !== uid) { cloudClient = new CloudClient(() => state.snapshot); cloudClient.user = uid; }
+    return cloudClient;
+  }
   if (isGoogle()) {
     const sh = g.chosenSheet();
     if (!sh) return null;
@@ -95,13 +109,15 @@ function useMode(m, snap) {
   store.set(LS.mode, m);
   if (m !== 'sheet') [LS.url, LS.token].forEach((k) => store.set(k, null));
   if (m !== 'google' && prev === 'google') { g.signOut(); sheetsClient = null; lists.setRemote(null); }
+  if (m !== 'cloud' && prev === 'cloud') { cloudClient = null; store.set(LS.cloudUser, null); lists.setRemote(null); }
+  if (prev !== m) store.set(LS.queue, null);
   if (!isRemote()) { [LS.cache, LS.synced, LS.queue].forEach((k) => store.set(k, null)); state.synced = null; }
   setSnapshot(snap);
   render();
   if (prev !== m) track.event('mode-' + m, m);
 }
 
-// ───────────────────────────────────────────── offline queue (Google mode)
+// ───────────────────────────────────────────── offline queue (Google Sheet and Hesab account)
 //
 // Changes made while signed out or offline are kept on the phone and sent later.
 
@@ -123,7 +139,7 @@ const pendingCount = () => queue.all().length;
 /** Runs one change against the server and returns a function that applies the server's answer locally. */
 async function runOp(client, op) {
   switch (op.kind) {
-    case 'add': { const saved = await client.add(op.entry); return (s) => { const i = s.transactions.findIndex((t) => t.id === op.tempId); if (i >= 0) s.transactions[i] = saved; }; }
+    case 'add': { const saved = await client.add(op.entry, op.tempId); return (s) => { const i = s.transactions.findIndex((t) => t.id === op.tempId); if (i >= 0) s.transactions[i] = saved; }; }
     case 'update': { const saved = await client.update(op.tx, op.entry); return (s) => { const i = s.transactions.findIndex((t) => t.id === op.tx.id); if (i >= 0) s.transactions[i] = saved; }; }
     case 'delete': await client.remove(op.tx); return (s) => s.transactions.forEach((t) => { if (t.row > op.tx.row) t.row -= 1; });
     case 'budget': await client.setBudget(op.category, op.value); return null;
@@ -136,7 +152,7 @@ async function runOp(client, op) {
 
 async function flushQueue() {
   const client = api();
-  if (!client || !isGoogle() || !g.hasToken()) return false;
+  if (!client || !isQueued() || !canSend()) return false;
   let q = queue.all();
   while (q.length) {
     try {
@@ -160,11 +176,11 @@ async function refresh({ quiet = false } = {}) {
   if (isDemo()) { if (!state.snapshot) setSnapshot(demoSnapshot()); render(); return; }
   const client = api();
   if (!client || state.syncing) return;
-  if (isGoogle() && !g.hasToken()) { render(); return; }
+  if (isQueued() && !canSend()) { render(); return; }
   state.syncing = true; renderChrome();
   let ok = false;
   try {
-    if (isGoogle()) await flushQueue();
+    if (isQueued()) await flushQueue();
     const snap = await client.bootstrap();
     setSnapshot(snap, { keepWeek: true });
     state.synced = new Date().toISOString();
@@ -177,6 +193,7 @@ async function refresh({ quiet = false } = {}) {
     render();
   }
   if (ok && isGoogle()) { autoAdd(); wireLists(); offerJoined(); }
+  if (ok && isCloud()) { autoAdd(); wireLists(); }
 }
 
 async function mutate(optimistic, op, successMsg) {
@@ -187,10 +204,10 @@ async function mutate(optimistic, op, successMsg) {
   render();
   const client = api();
   if (!client) { if (successMsg) toast(successMsg); return true; }
-  if (isGoogle() && (!g.hasToken() || pendingCount())) {
+  if (isQueued() && (!canSend() || pendingCount())) {
     queue.push(op); render();
-    toast(g.hasToken() ? 'Saved · syncing…' : 'Saved on this phone · sign in to sync');
-    if (g.hasToken()) refresh({ quiet: true });
+    toast(canSend() ? 'Saved · syncing…' : 'Saved on this phone · sign in to sync');
+    if (canSend()) refresh({ quiet: true });
     return true;
   }
   try {
@@ -199,7 +216,7 @@ async function mutate(optimistic, op, successMsg) {
     if (successMsg) toast(successMsg);
     return true;
   } catch (e) {
-    if (isGoogle() && (e.code === 'auth' || e.code === 'network')) {
+    if (isQueued() && (e.code === 'auth' || e.code === 'network')) {
       queue.push(op); render();
       toast(e.code === 'auth' ? 'Saved on this phone · sign in to sync' : 'Saved on this phone · will sync when online');
       return true;
@@ -213,8 +230,9 @@ async function mutate(optimistic, op, successMsg) {
 
 function addEntry(entry, { quiet = false } = {}) {
   const meta = catByName(entry.category) || {};
-  const remote = !!api();
-  const tempId = remote ? 'pending-' + Date.now() : newId();
+  // Entries in the Hesab account get their final id right away; Sheets give theirs when the row is written.
+  const remote = !!api() && !isCloud();
+  const tempId = isCloud() ? crypto.randomUUID() : remote ? 'pending-' + Date.now() : newId();
   const temp = { row: remote ? -1 : 0, id: tempId, timestamp: new Date().toISOString(), date: entry.date, amount: entry.amount,
     type: meta.type || 'Expense', expenseType: meta.expenseType || '', category: entry.category, note: entry.note };
   return mutate((s) => s.transactions.push(temp), { kind: 'add', entry, tempId }, quiet ? null : `Saved · ${entry.category} ${money(entry.amount)}`);
@@ -255,7 +273,7 @@ function setPlan(category, value) {
   );
 }
 
-const canAutoAdd = () => isLocal() || (isGoogle() && !isViewOnly());
+const canAutoAdd = () => isLocal() || isCloud() || (isGoogle() && !isViewOnly());
 let autoRunning = false;
 /** Repeating bills and income are recorded by themselves on their dates in the current month.
  *  A date counts as done when the month already has an entry for that category near it (monthly: any entry). */
@@ -331,7 +349,7 @@ function markPaid(category, ym) {
 
 /** Category edits: on this device, or in a sheet that Hesab created (its Categories tab is rewritten). */
 function syncCategories(renames = {}) {
-  if (!isGoogle()) return;
+  if (!isGoogle() && !isCloud()) return;
   mutate(() => {}, { kind: 'categories', renames }, null);
 }
 
@@ -686,10 +704,10 @@ function installSheet() {
 
 function header(title, subtitle, { extra = '' } = {}) {
   const synced = isDemo() ? 'Sample data' : isLocal() ? 'On this device' : state.synced ? `Synced ${timeAgo(state.synced)}` : 'Not synced yet';
-  const pend = isGoogle() ? pendingCount() : 0;
-  const needSignIn = isGoogle() && !g.hasToken();
+  const pend = isQueued() ? pendingCount() : 0;
+  const needSignIn = isQueued() && !canSend() && !(isCloud() && !account.isStarted());
   const pill = needSignIn
-    ? `<button class="sync-pill warn" data-act="gsignin">${icon('sync', 14, 2.4)}${pend ? `${pend} not synced · ` : ''}Sign in</button>`
+    ? `<button class="sync-pill warn" data-act="${isCloud() ? 'accountSignIn' : 'gsignin'}">${icon('sync', 14, 2.4)}${pend ? `${pend} not synced · ` : ''}Sign in</button>`
     : pend ? `<span class="sync-pill">${pend} waiting to sync</span>` : '';
   return `<header class="hdr">
     <div class="hdr-row">
@@ -1620,18 +1638,25 @@ function settingsSheet({ showConnect = false, asPage = state.tab === 'settings',
   const activePage = showConnect ? 'data' : page;
   const settingsRow = (id, title, detail, ic) => `<button type="button" class="settings-navrow" data-act="settingsPage" data-page="${id}">
     <span class="settings-nav-icon">${icon(ic, 20)}</span><span class="settings-nav-copy"><b>${title}</b><small>${detail}</small></span>${icon('right', 17)}</button>`;
-  const dataWhere = isLocal() ? 'On this device · Private' : isGoogle() ? 'Synced with Google Sheets' : isDemo() ? 'Sample budget' : 'Connected budget';
+  const dataWhere = isLocal() ? 'On this device · Private' : isCloud() ? 'Saved in your Hesab account' : isGoogle() ? 'Synced with Google Sheets' : isDemo() ? 'Sample budget' : 'Connected budget';
   const homePage = `
     ${accountUI.card() || `<div class="card settings-account"><span class="settings-account-mark">${icon('gear', 22)}</span><span><b>Hesab budget</b><small>${dataWhere}</small></span></div>`}
     <h3 class="grp">Budget</h3><div class="card settings-navlist">${settingsRow('budget', 'Budget setup', 'Spending, bills, investments and income', 'list')}</div>
     <h3 class="grp">Data</h3><div class="card settings-navlist">${settingsRow('data', 'Data & sync', 'Choose where your budget is saved', 'sync')}${settingsRow('backup', 'Backup & import', 'Move or export your budget', 'shield')}</div>
     <h3 class="grp">Preferences</h3><div class="card settings-navlist">${settingsRow('privacy', 'Updates & privacy', 'Email updates and anonymous usage stats', 'shield')}${settingsRow('about', 'Install & about', 'Install help, app information and version', 'sparkle')}</div>
-    ${isDemo() ? '' : `<h3 class="grp">Danger zone</h3><div class="card settings-navlist danger-nav">${settingsRow('data', isRemote() ? 'Disconnect or change data source' : 'Erase local budget', isRemote() ? 'Manage your connected sheet' : 'Remove data from this device', 'close')}</div>`}`;
+    ${isDemo() ? '' : `<h3 class="grp">Danger zone</h3><div class="card settings-navlist danger-nav">${settingsRow('data', isCloud() ? 'Change data source' : isRemote() ? 'Disconnect or change data source' : 'Erase local budget', isCloud() ? 'Keep your budget on this device only' : isRemote() ? 'Manage your connected sheet' : 'Remove data from this device', 'close')}</div>`}`;
   const dataPage = `
     <h3 class="grp">Where your data lives</h3><div class="card src-list">
       ${sourceRow('local', 'On this device', 'Free and private. No account needed.', 'phone')}
+      ${account.configured() ? sourceRow('cloud', 'Hesab account', account.signedIn() ? `Synced on every device you sign in to · ${esc(account.user()?.email || '')}` : 'Sign in to keep your budget safe and on all your devices.', 'user') : ''}
       ${sourceRow('google', 'Google Sheet', 'Sign in with Google. Syncs across your devices.', 'sync')}
     </div>
+    ${isCloud() ? `<div class="card form g-panel">
+      <div class="row"><span>Account</span><b class="ellip">${esc(account.user()?.email || '-')}</b></div>
+      <div class="row"><span>Status</span><b class="${canSend() ? 'pos' : 'neg'}">${canSend() ? (pendingCount() ? `${pendingCount()} waiting to sync` : 'Synced') : 'Signed out'}</b></div>
+      ${canSend() ? `<button class="row act" data-cloud="sync">${icon('sync', 18)}<span>Sync now</span></button>` : `<button class="row act" data-act="accountSignIn">${icon('user', 18)}<span>Sign in</span></button>`}
+    </div>
+    <p class="hint">Your budget is saved in your Hesab account and on every phone or computer where you sign in. Signing out removes it from this device; it stays in your account.</p>` : ''}
     ${isGoogle() ? `<div class="card form g-panel">
       <div class="row"><span>Sheet</span><b class="ellip">${esc(state.snapshot?.sheet?.title || gSheet?.name || '-')}</b></div>
       <div class="row"><span>Status</span><b class="${g.hasToken() ? 'pos' : 'neg'}">${g.hasToken() ? (pendingCount() ? `${pendingCount()} waiting to sync` : 'Signed in') : 'Signed out'}</b></div>
@@ -1640,7 +1665,7 @@ function settingsSheet({ showConnect = false, asPage = state.tab === 'settings',
       <button class="row act" data-g="change">${icon('list', 18)}<span>Use a different sheet</span></button>
       ${state.snapshot?.sheet?.id ? `<a class="row act" href="https://docs.google.com/spreadsheets/d/${esc(state.snapshot.sheet.id)}/edit" target="_blank" rel="noopener">${icon('note', 18)}<span>Open in Google Sheets</span></a>` : ''}
       <button class="txt-btn bad center" id="disconnect">Disconnect Google Sheet</button>
-    </div>` : isRemote() ? '<button class="txt-btn bad center" id="disconnect">Disconnect data source</button>' : ''}
+    </div>` : isRemote() && !isCloud() ? '<button class="txt-btn bad center" id="disconnect">Disconnect data source</button>' : ''}
     ${isViewOnly() || isDemo() ? '' : '<button class="txt-btn small center" id="joinOther">' + icon('user', 16) + ' Join a budget someone shared with me</button>'}
     ${m === 'sheet' || showConnect ? '' : '<button class="txt-btn small center" id="showScript">Advanced: connect with an Apps Script link</button>'}
     <div id="sheetForm" ${m === 'sheet' || showConnect ? '' : 'hidden'}><div class="card form">
@@ -1680,10 +1705,11 @@ function settingsSheet({ showConnect = false, asPage = state.tab === 'settings',
         const target = b.dataset.src;
         if (target === m) return;
         if (target === 'google') { googleSheetChooser(); return; }
+        if (target === 'cloud') { connectCloud(); return; }
         if (m === 'local') return;
         if (isRemote()) {
           const n = state.snapshot.transactions.length;
-          if (!confirm(`Copy your ${n} entries, categories and budget from the sheet to this device and stop syncing? Your sheet is not changed.`)) return;
+          if (!confirm(isCloud() ? `Keep your ${n} entries, categories and budget on this device only and stop syncing? They stay in your Hesab account too.` : `Copy your ${n} entries, categories and budget from the sheet to this device and stop syncing? Your sheet is not changed.`)) return;
           const copy = structuredClone(state.snapshot);
           copy.transactions.forEach((t) => { t.row = 0; t.id = newId(); });
           closeSheet(); useMode('local', copy); toast(`Copied ${n} entries to this device`);
@@ -1692,6 +1718,7 @@ function settingsSheet({ showConnect = false, asPage = state.tab === 'settings',
         closeSheet(); startFresh();
       }));
 
+      wrap.querySelectorAll('[data-cloud="sync"]').forEach((b) => b.addEventListener('click', () => refresh()));
       $('#showScript', wrap)?.addEventListener('click', (ev) => { ev.currentTarget.hidden = true; $('#sheetForm', wrap).hidden = false; $('#sUrl', wrap).focus(); });
       $('#joinOther', wrap)?.addEventListener('click', () => joinPaste());
       wrap.querySelectorAll('[data-g]').forEach((b) => b.addEventListener('click', () => {
@@ -1906,6 +1933,7 @@ function welcomeView() {
     <div class="w-actions">
       <button class="primary" data-act="start">Start my budget</button>
       <button class="ghost g-btn" data-act="connectGoogle"><svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34.1 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="m6.3 14.7 6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34.1 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-7.9l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>Sync with Google Sheets</button>
+      ${account.configured() ? '<button class="ghost" data-act="welcomeSignIn">I have an account · Sign in</button>' : ''}
       <label class="txt-btn center restore">Restore from a backup<input type="file" id="welcomeRestore" accept=".json,application/json" hidden></label>
       <button class="txt-btn center" data-act="sample">Explore with sample data</button>
     </div>
@@ -1963,12 +1991,13 @@ document.addEventListener('click', (ev) => {
     return;
   }
   const act = t.dataset.act, e = state.engine;
-  if (!e && !['start', 'sample', 'connectSheet', 'connectGoogle', 'installGuide', 'shareLink'].includes(act)) return;
+  if (!e && !['start', 'sample', 'connectSheet', 'connectGoogle', 'installGuide', 'shareLink', 'welcomeSignIn', 'accountSignIn'].includes(act)) return;
   switch (act) {
     case 'settings': state.tab = 'settings'; state.settingsPage = 'home'; render(); window.scrollTo({ top: 0 }); break;
     case 'settingsPage': state.settingsPage = t.dataset.page; render(); window.scrollTo({ top: 0 }); break;
     case 'settingsBack': state.settingsPage = 'home'; render(); window.scrollTo({ top: 0 }); break;
     case 'accountSignIn': accountUI.openAuth('signin'); break;
+    case 'welcomeSignIn': connectCloud(); break;
     case 'welcome': store.set(LS.mode, null); state.snapshot = null; state.engine = null; render(); window.scrollTo({ top: 0 }); break;
     case 'start': startFresh(); break;
     case 'installGuide': installSheet(); break;
@@ -2045,18 +2074,132 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 
 function startAccounts() {
   if (!account.configured()) return;
-  accountUI.setup({ openSheet, closeSheet, toast });
+  accountUI.setup({ openSheet, closeSheet, toast, beforeSignOut, afterSignOut, deleteNote });
   account.onChange((event) => {
     if (!['INITIAL_SESSION', 'SIGNED_IN', 'SIGNED_OUT', 'USER_UPDATED', 'PROFILE'].includes(event)) return;
     if (event === 'SIGNED_OUT' && state.settingsPage === 'account') state.settingsPage = 'home';
-    // Re-draw Settings, unless someone is typing in it.
-    if (state.tab === 'settings' && mode() && !document.activeElement?.closest('#view input')) render();
+    if (event === 'SIGNED_IN') setTimeout(afterSignIn, 0);
+    // Re-draw, unless someone is typing.
+    if (mode() && !document.activeElement?.closest('#view input')) render();
   });
   account.onPasswordRecovery(() => accountUI.passwordSheet({ recovery: true }));
   account.init().then((linkError) => {
     if (linkError) toast(linkError, 'bad');
     accountUI.afterRedirect();
+    if (isCloud()) refresh({ quiet: true });
   });
+}
+
+// ───────────────────────────────────────────── budget in the Hesab account
+
+const WANT_CLOUD = 'hesab.wantCloud'; // "sign in, then use the account": survives the trip to Google's sign-in page
+
+function afterSignIn() {
+  // Asked for in the last half hour (an abandoned sign-in sheet doesn't count later).
+  if (Date.now() - Number(sessionStorage.getItem(WANT_CLOUD) || 0) < 30 * 60000) { connectCloud(); return; }
+  if (!isCloud()) return;
+  // Someone else signed in on this device: their budget replaces the one shown.
+  if (store.get(LS.cloudUser) !== account.userId()) { forgetCloudBudget(); connectCloud(); return; }
+  refresh({ quiet: true });
+}
+
+function busySheet(text) {
+  openSheet(`<div class="sheet-scroll auth center-panel busy-panel"><span class="startup-spinner" aria-hidden="true"></span><p class="auth-lead" role="status">${esc(text)}</p></div>`);
+}
+
+/** Uses the Hesab account as the data source: uploads this device's budget, or downloads the account's. */
+async function connectCloud() {
+  if (!account.configured()) return;
+  if (!account.signedIn()) {
+    sessionStorage.setItem(WANT_CLOUD, String(Date.now()));
+    accountUI.openAuth('signin');
+    return;
+  }
+  sessionStorage.removeItem(WANT_CLOUD);
+  const uid = account.userId();
+  const client = new CloudClient(() => state.snapshot);
+  // This device's own budget, if it has one worth keeping (sample data isn't).
+  const here = mode() && !isDemo() && state.snapshot ? structuredClone(state.snapshot) : null;
+  const hereCount = here?.transactions.length || 0;
+  if (isGoogle() && pendingCount() && !confirm(`${pendingCount()} change(s) haven't reached your Google Sheet yet. They are included in the budget you move to your account, but not in the sheet. Continue?`)) return;
+
+  busySheet('Checking your Hesab account…');
+  let existing;
+  try { existing = await client.fetchBudget(); } catch (err) { closeSheet(); toast(err.message, 'bad'); return; }
+
+  if (existing && hereCount && !isCloud()) {
+    let theirs = 0;
+    try { theirs = await client.count(); } catch {}
+    openSheet(`
+      <div class="sheet-h"><button type="button" class="txt-btn" data-close>Cancel</button><b></b><span style="width:56px"></span></div>
+      <div class="sheet-scroll auth">
+        <h2 class="auth-title">Your account already has a budget</h2>
+        <p class="auth-lead">Your Hesab account has a budget with <b>${theirs} ${theirs === 1 ? 'entry' : 'entries'}</b>. This device has one with <b>${hereCount} ${hereCount === 1 ? 'entry' : 'entries'}</b>. Which one do you want to keep using?</p>
+        <button class="primary" id="useAccount">Use my account’s budget</button>
+        <p class="hint">This device’s budget stays saved here as a copy; you can switch back in Data &amp; sync.</p>
+        <button class="ghost bad-ghost" id="useDevice">Replace it with this device’s budget</button>
+        <p class="hint">The ${theirs} ${theirs === 1 ? 'entry' : 'entries'} in your account are deleted and this device’s budget is saved there instead.</p>
+      </div>`, { onMount: (wrap) => {
+      $('#useAccount', wrap).addEventListener('click', () => finishCloud(client, uid));
+      $('#useDevice', wrap).addEventListener('click', () => {
+        if (!confirm(`Delete the ${theirs} ${theirs === 1 ? 'entry' : 'entries'} in your Hesab account and save this device's budget there instead? This can't be undone.`)) return;
+        uploadThenFinish(client, uid, here, { replace: true });
+      });
+    } });
+    return;
+  }
+  if (existing) { finishCloud(client, uid); return; }
+  uploadThenFinish(client, uid, here || starterSnapshot(), { replace: false });
+}
+
+async function uploadThenFinish(client, uid, snap, { replace }) {
+  busySheet(`Saving ${snap.transactions.length ? `${snap.transactions.length} entries` : 'your budget'} to your account…`);
+  try {
+    const { skipped } = await client.upload(snap, { replace });
+    if (skipped) toast(`${skipped} ${skipped === 1 ? 'entry' : 'entries'} without a date or amount were left out.`, 'bad');
+  } catch (err) { closeSheet(); toast(err.message, 'bad'); return; }
+  finishCloud(client, uid);
+}
+
+async function finishCloud(client, uid) {
+  busySheet('Loading your budget…');
+  let snap;
+  try { snap = await client.bootstrap(); } catch (err) { closeSheet(); toast(err.message, 'bad'); return; }
+  closeSheet(true);
+  store.set(LS.cloudUser, uid);
+  cloudClient = null;
+  if (state.tab === 'settings') state.settingsPage = 'home';
+  useMode('cloud', snap);
+  state.synced = new Date().toISOString(); store.set(LS.synced, state.synced);
+  wireLists();
+  autoAdd();
+  render();
+  toast('Your budget is saved in your Hesab account');
+}
+
+/** Removes the account's budget from this device (it stays in the account). */
+function forgetCloudBudget() {
+  [LS.cloudUser, LS.cache, LS.synced, LS.queue, LS.mode].forEach((k) => store.set(k, null));
+  cloudClient = null;
+  lists.forget();
+  state.snapshot = null; state.engine = null; state.synced = null;
+  state.tab = 'insights'; state.settingsPage = 'home';
+  closeSheet(true);
+  render();
+}
+
+/** Asked before signing out: what happens to the budget on this device. */
+function beforeSignOut({ everywhere = false } = {}) {
+  if (!isCloud()) return everywhere ? confirm('Sign out of Hesab on every phone and computer, including this one?') : true;
+  const n = pendingCount();
+  if (n) return confirm(`${n} change(s) haven't reached your account yet and will be lost if you sign out. Sign out anyway?`);
+  return confirm(`Sign out${everywhere ? ' on every device' : ''}? Your budget stays in your Hesab account and is removed from this device.`);
+}
+function afterSignOut() { if (isCloud()) forgetCloudBudget(); }
+function deleteNote() {
+  return isCloud()
+    ? `This also deletes the budget saved in your account (${state.snapshot?.transactions.length || 0} entries) from this device and from Hesab's servers. Save a backup first if you might need it.`
+    : '';
 }
 
 // ───────────────────────────────────────────── boot
@@ -2074,7 +2217,7 @@ function startAccounts() {
   if (!mode() && store.get(LS.url) && store.get(LS.token)) store.set(LS.mode, 'sheet');
   const m = mode();
   if (m === 'local') { const s = loadLocal(); if (s) setSnapshot(s); else store.set(LS.mode, null); }
-  else if (m === 'sheet' || m === 'google') {
+  else if (m === 'sheet' || m === 'google' || m === 'cloud') {
     const cached = store.get(LS.cache);
     try { setSnapshot(cached ? JSON.parse(cached) : starterSnapshot()); } catch { setSnapshot(starterSnapshot()); }
   } else if (m === 'demo') setSnapshot(demoSnapshot());

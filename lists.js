@@ -318,6 +318,12 @@ let syncing = false, again = false, syncTimer = null, redrawLater = false;
 
 /** Turns sync on for a Google Sheet budget (or off with null). */
 export function setRemote(r) { remote = r; if (r) scheduleSync(0); }
+/** Removes every list from this device (signing out of an account that keeps them). */
+export function forget() {
+  remote = null; clearTimeout(syncTimer); clearTimeout(saveTimer);
+  data = { lists: [], dead: {} }; openId = null;
+  try { localStorage.removeItem(KEY); } catch {}
+}
 export function syncNow() { if (remote) scheduleSync(0); }
 function scheduleSync(ms = 1200) { if (!remote) return; clearTimeout(syncTimer); syncTimer = setTimeout(sync, ms); }
 
