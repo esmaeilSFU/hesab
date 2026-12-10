@@ -24,7 +24,7 @@ export function ring(progress, size = 132, width = 13, normalTone = 'var(--spend
 
 /** Cumulative spending and budget pace within the selected period. */
 export function paceChart(points, options = {}) {
-  const { w = 340, h: baseH = 128, monthly = false, forecast: suppliedForecast, markers = [], entryRange = [] } = options;
+  const { w = 340, h: baseH = 128, monthly = false, forecast: suppliedForecast, markers = [] } = options;
   let h = baseH;
   const pad = { l: 8, r: 8, t: 19, b: 22 };
   const iw = w - pad.l - pad.r;

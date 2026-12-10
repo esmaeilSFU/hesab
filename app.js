@@ -1,4 +1,4 @@
-import { Engine, todayISO, kindOf, isIncome, isVariable, isFixed, isInvest, parseRepeat, repeatValue, repeatLabel, repeatDates, ordinal, addDays, ESTIMATED, isEstimated } from './engine.js';
+import { Engine, todayISO, kindOf, isIncome, isVariable, isInvest, parseRepeat, repeatValue, repeatLabel, repeatDates, ordinal, addDays, ESTIMATED, isEstimated } from './engine.js';
 import { Api } from './api.js';
 import { demoSnapshot } from './demo.js';
 import { starterSnapshot, loadLocal, saveLocal, clearLocal, newId, toCSV, importCSV, toBackup, fromBackup, saveFile } from './data.js';
@@ -9,6 +9,8 @@ import * as install from './install.js';
 import * as g from './google.js';
 import * as track from './track.js';
 import * as lists from './lists.js';
+import * as account from './account.js';
+import * as accountUI from './account-ui.js';
 
 // ───────────────────────────────────────────── state
 //
@@ -1188,7 +1190,7 @@ function monthGuide(mo, lines, { target, elapsed, daysLeft, forecast, today }) {
 }
 
 function yearGuide(months, top) {
-  const e = state.engine, tips = [];
+  const tips = [];
   const logged = months.filter((m) => m.income || m.variable || m.fixed);
   if (!logged.length) return tips;
   const inc = months.reduce((s, m) => s + m.income, 0), out = months.reduce((s, m) => s + m.variable + m.fixed, 0);
@@ -1241,7 +1243,7 @@ function planCard(ym) {
       <p class="hint">Set a monthly amount for each bill and income in Settings to see what's paid, what's still due and what came in.</p>
       <button class="ghost" data-act="settings">${icon('gear', 18)} Set monthly amounts</button></section>`;
   }
-  const today = todayISO(), isFuture = ym > today.slice(0, 7), isNow = ym === today.slice(0, 7);
+  const today = todayISO(), isFuture = ym > today.slice(0, 7);
   // the next date a repeating item will be recorded by itself, if it is still ahead this month
   const next = (r) => (r.repeat && !r.repeat.varies && canAutoAdd() && r.actual < r.plan ? r.dates.find((d) => d > today) : null);
   const estOf = (r) => state.snapshot.transactions.filter((t) => t.category === r.category.name && t.date.slice(0, 7) === ym && isEstimated(t)).length;
@@ -1321,7 +1323,7 @@ function keptCard(months) {
 /** Month: income, then bills and money set aside to invest come off first ("pay yourself first"),
  *  what remains is for everyday spending, and what's left after spending is shown last. */
 function leftCard(mo, plan, elapsed, forecast) {
-  const e = state.engine, today = todayISO();
+  const today = todayISO();
   const isCurrent = elapsed > 0 && elapsed < mo.days;
   const projSpend = forecast ?? mo.variableSpent;
   const hasInvest = plan.invest.plan > 0 || mo.invest > 0 || categories().some(isInvest);
@@ -1341,7 +1343,6 @@ function leftCard(mo, plan, elapsed, forecast) {
   const under = mo.variableTarget - mo.variableSpent;
   const extraDone = Math.max(0, mo.invest - plan.invest.plan);
   const extra = Math.floor(Math.min(left(now), under - extraDone) / 10) * 10;
-  const investCat = categories().find(isInvest);
   const offer = offerable && hasInvest && extra >= 20 && !isViewOnly()
     ? `<div class="invest-offer"><span>${icon('sparkle', 18)}</span><p>You spent ${hl(usd(under))} less than your weekly budgets in ${monthName(mo.month)}. Invest some of it?</p>
        <button class="primary small" data-act="investExtra" data-amt="${extra}" data-ym="${mo.ym}">Invest ${usd(extra)}</button></div>`
@@ -1619,8 +1620,9 @@ function settingsSheet({ showConnect = false, asPage = state.tab === 'settings',
   const activePage = showConnect ? 'data' : page;
   const settingsRow = (id, title, detail, ic) => `<button type="button" class="settings-navrow" data-act="settingsPage" data-page="${id}">
     <span class="settings-nav-icon">${icon(ic, 20)}</span><span class="settings-nav-copy"><b>${title}</b><small>${detail}</small></span>${icon('right', 17)}</button>`;
+  const dataWhere = isLocal() ? 'On this device · Private' : isGoogle() ? 'Synced with Google Sheets' : isDemo() ? 'Sample budget' : 'Connected budget';
   const homePage = `
-    <div class="card settings-account"><span class="settings-account-mark">${icon('gear', 22)}</span><span><b>Hesab budget</b><small>${isLocal() ? 'On this device · Private' : isGoogle() ? 'Synced with Google Sheets' : isDemo() ? 'Sample budget' : 'Connected budget'}</small></span></div>
+    ${accountUI.card() || `<div class="card settings-account"><span class="settings-account-mark">${icon('gear', 22)}</span><span><b>Hesab budget</b><small>${dataWhere}</small></span></div>`}
     <h3 class="grp">Budget</h3><div class="card settings-navlist">${settingsRow('budget', 'Budget setup', 'Spending, bills, investments and income', 'list')}</div>
     <h3 class="grp">Data</h3><div class="card settings-navlist">${settingsRow('data', 'Data & sync', 'Choose where your budget is saved', 'sync')}${settingsRow('backup', 'Backup & import', 'Move or export your budget', 'shield')}</div>
     <h3 class="grp">Preferences</h3><div class="card settings-navlist">${settingsRow('privacy', 'Updates & privacy', 'Email updates and anonymous usage stats', 'shield')}${settingsRow('about', 'Install & about', 'Install help, app information and version', 'sparkle')}</div>
@@ -1665,13 +1667,15 @@ function settingsSheet({ showConnect = false, asPage = state.tab === 'settings',
     <p class="hint">Share this link with anyone. Each person's data stays on their own phone.</p>
     <h3 class="grp">About Hesab</h3><div class="card form"><div class="row"><span>Budget year</span><b>${e.year}</b></div><div class="row"><span>Weeks</span><b>Mon - Sun · ${e.weeks} this year</b></div>
     <a class="row act" href="home.html" target="_blank" rel="noopener">${icon('sparkle', 18)}<span>About Hesab</span></a><div class="row"><span>Version</span><b>${esc(track.VERSION)}</b></div></div>`;
-  const titles = { home: 'Settings', budget: 'Budget setup', data: 'Data & sync', backup: 'Backup & import', privacy: 'Updates & privacy', about: 'Install & about' };
-  const pageContent = ({ home: homePage, budget: budgetPage, data: dataPage, backup: backupPage, privacy: privacyPage, about: aboutPage })[activePage] || homePage;
+  const titles = { home: 'Settings', account: 'Account', budget: 'Budget setup', data: 'Data & sync', backup: 'Backup & import', privacy: 'Updates & privacy', about: 'Install & about' };
+  const accountPage = activePage === 'account' ? accountUI.page({ dataWhere }) : '';
+  const pageContent = ({ home: homePage, account: accountPage, budget: budgetPage, data: dataPage, backup: backupPage, privacy: privacyPage, about: aboutPage })[activePage] || homePage;
   const html = `${asPage
     ? `<header class="hdr settings-header">${activePage === 'home' ? `<div class="hdr-row"><div><p class="eyebrow">YOUR BUDGET</p><h1>Settings</h1></div></div>` : `<button type="button" class="settings-back" data-act="settingsBack">‹ <span>Settings</span></button><h1>${titles[activePage]}</h1>`}</header>`
     : '<div class="sheet-h"><span style="width:56px"></span><b>Settings</b><button class="txt-btn" data-close>Done</button></div>'}
     <div class="${asPage ? 'settings-scroll' : 'sheet-scroll'}">${pageContent}</div>`;
   const onMount = (wrap) => {
+      if (activePage === 'account') accountUI.mount(wrap);
       wrap.querySelectorAll('[data-src]').forEach((b) => b.addEventListener('click', () => {
         const target = b.dataset.src;
         if (target === m) return;
@@ -1964,6 +1968,7 @@ document.addEventListener('click', (ev) => {
     case 'settings': state.tab = 'settings'; state.settingsPage = 'home'; render(); window.scrollTo({ top: 0 }); break;
     case 'settingsPage': state.settingsPage = t.dataset.page; render(); window.scrollTo({ top: 0 }); break;
     case 'settingsBack': state.settingsPage = 'home'; render(); window.scrollTo({ top: 0 }); break;
+    case 'accountSignIn': accountUI.openAuth('signin'); break;
     case 'welcome': store.set(LS.mode, null); state.snapshot = null; state.engine = null; render(); window.scrollTo({ top: 0 }); break;
     case 'start': startFresh(); break;
     case 'installGuide': installSheet(); break;
@@ -2036,6 +2041,24 @@ document.addEventListener('change', async (ev) => {
 });
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') refresh({ quiet: true }); });
 
+// ───────────────────────────────────────────── account
+
+function startAccounts() {
+  if (!account.configured()) return;
+  accountUI.setup({ openSheet, closeSheet, toast });
+  account.onChange((event) => {
+    if (!['INITIAL_SESSION', 'SIGNED_IN', 'SIGNED_OUT', 'USER_UPDATED', 'PROFILE'].includes(event)) return;
+    if (event === 'SIGNED_OUT' && state.settingsPage === 'account') state.settingsPage = 'home';
+    // Re-draw Settings, unless someone is typing in it.
+    if (state.tab === 'settings' && mode() && !document.activeElement?.closest('#view input')) render();
+  });
+  account.onPasswordRecovery(() => accountUI.passwordSheet({ recovery: true }));
+  account.init().then((linkError) => {
+    if (linkError) toast(linkError, 'bad');
+    accountUI.afterRedirect();
+  });
+}
+
 // ───────────────────────────────────────────── boot
 
 (function boot() {
@@ -2072,6 +2095,7 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
     refresh({ quiet: true });
     if (pendingJoin()) joinSheet();
   }
+  startAccounts();
   track.ping(mode());
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 })();

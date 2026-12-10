@@ -1,0 +1,23 @@
+{
+  "name": "hesab",
+  "version": "1.13.2",
+  "private": true,
+  "description": "A weekly budget web app that works offline and can sync with your own Google Sheet.",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node scripts/serve.js",
+    "test": "node --test --test-reporter=spec \"tests/*.test.js\"",
+    "lint": "eslint .",
+    "check": "npm run lint && npm test",
+    "vendor": "node -e \"require('fs').copyFileSync('node_modules/@supabase/supabase-js/dist/umd/supabase.js','vendor/supabase.js')\""
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@supabase/supabase-js": "^2.120.0",
+    "eslint": "^10.16.0",
+    "globals": "^17.15.0"
+  }
+}

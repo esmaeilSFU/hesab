@@ -274,7 +274,6 @@ async function call(path, { method = 'GET', body } = {}) {
 const EPOCH = Date.UTC(1899, 11, 30);
 const serialToISO = (n) => new Date(EPOCH + Math.round(Number(n)) * 86400000).toISOString().slice(0, 10);
 const serialToMs = (n) => EPOCH + Number(n) * 86400000; // local wall time, treated as UTC
-const pad = (n) => String(n).padStart(2, '0');
 // Dates are written as raw serial numbers so the sheet's own date format applies (same as Form entries).
 const dateSerial = (iso) => { const [y, m, d] = iso.split('-').map(Number); return (Date.UTC(y, m - 1, d) - EPOCH) / 86400000; };
 const nowSerial = (d = new Date()) => (Date.UTC(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), d.getMinutes(), d.getSeconds()) - EPOCH) / 86400000;

@@ -1,33 +1,57 @@
 # Hesab
 
-> The Google Sheet setup below is **optional**. Without it, everything is stored on the phone.
+A calm, iOS-style weekly budget web app. Install it on a phone from the browser (Safari: Share → Add to Home Screen) and it opens full-screen like a native app and works offline.
 
-A minimal, iOS-style weekly budget web app that can sync with your own Google Sheet. Install it on an iPhone from Safari (Share → Add to Home Screen) and it opens full-screen like a native app, works offline, and syncs with the sheet.
+**Insights:** what's left this week, spending pace, categories with overspending carried into the next week, a monthly report (income, bills, investing, what's left), and yearly cash flow.
+**Activity:** search and filters (Spending / Bills / Invest / Income); tap any entry to edit or delete it.
+**Lists:** shopping lists with sections; paste a list from a message and every line becomes an item.
+**Add:** keypad, category grid, date and note.
+**Settings:** budget setup (spending, bills, investing, income), where the data lives, backup and restore, CSV import and export, privacy, and install help.
 
-**Week:** remaining budget ring, daily allowance, spending pace, categories with carry-over, latest entries.
-**Activity:** search, filters (Spending / Bills / Income), tap any entry to edit or delete it.
-**Insights:** 16-week spending bars, daily-spending calendar, savings per category, 4-week blocks with a donut chart, yearly cash flow and top categories.
-**Add:** big keypad, category grid, date and note. Type and Expense Type are filled in from the Categories tab.
-**Settings:** where the data lives (this phone or a Google Sheet), categories and weekly budgets, backup and restore, CSV import and export, and a QR code and link for installing on another phone.
+The math matches the original spreadsheet: ISO weeks (Monday to Sunday), overspending carried into the next week, and savings counted only for weeks with entries. See `engine.js`.
 
-**Free by default:** data stays on the phone. No account, server or Google Sheet is needed. To move to a new phone, use **Save full backup**, then **Restore from a backup** on the new phone. The restore option is also on the welcome screen.
+## Where the data lives
 
-The math matches the sheet exactly: the same week numbers, 4-week blocks, overspending carried into the next week, and savings.
+- **On this device (default):** free and private. No account or server. Use **Backup & import → Save full backup** to move to a new phone, then **Restore from a backup** there.
+- **Google Sheet:** sign in with Google and pick or create a sheet. The app uses the `drive.file` scope, so it can only open sheets the user picks or that Hesab created. Budgets can be shared with another Google account.
+- **Hesab account (optional):** sign up with email and password or Google; a profile page with name, password, sign out on all devices and account deletion. Runs on Supabase and turns on once `config.js` is filled in; see [supabase/SETUP.md](supabase/SETUP.md). The budget itself is not stored in the account yet.
+- **Apps Script (advanced):** Settings → Data & sync → *Advanced: connect with an Apps Script link*. Open the sheet → Extensions → Apps Script, paste `Code.gs`, run `setupToken`, then deploy as a Web app (*Execute as*: Me, *Who has access*: Anyone) and paste the `/exec` URL and the token into Hesab. Every request needs the token.
 
-## 1. Backend (Apps Script)
+## Project layout
 
-1. Open the sheet → **Extensions → Apps Script**. Replace the contents of `Code.gs` with `backend/Code.gs`, then save.
-2. Pick `setupToken` in the function menu → **Run**, then approve the permissions. Copy the token from the execution log.
-3. **Deploy → New deployment →** type **Web app**. Set *Execute as*: **Me** and *Who has access*: **Anyone**. Copy the URL that ends in `/exec`.
+There is no build step: the files in the root are served as they are.
 
-Every request needs the token, so the URL alone gives no one access. If you change `Code.gs` later, use **Deploy → Manage deployments → Edit → New version** so the URL stays the same.
+| File | What it does |
+| --- | --- |
+| `index.html`, `app.css`, `app.js` | The app shell, styles, views and state |
+| `engine.js` | Budget math (weeks, carry-over, months, plans) |
+| `data.js` | On-device storage, starter budget, CSV and backup |
+| `google.js`, `api.js`, `Code.gs` | Google Sheets sync, Apps Script client and backend |
+| `account.js`, `account-ui.js`, `config.js` | Hesab accounts (Supabase): sign-in logic, screens, project settings |
+| `supabase/` | Database schema and setup guide for accounts |
+| `vendor/supabase.js` | Supabase browser library (`npm run vendor` refreshes it), loaded only when accounts are on |
+| `charts.js`, `icons.js`, `format.js`, `lists.js` | Charts, icons, formatting, shopping lists |
+| `install.js`, `qrcode.js`, `track.js` | Install help, QR codes, anonymous opt-out usage counts |
+| `sw.js`, `manifest.webmanifest` | Offline cache and install manifest |
+| `home.html`, `privacy.html` | Landing page and privacy policy |
+| `tests/` | Unit tests for the engine and data code |
 
-## 2. Hosting the app
+## Development
 
-These are static files: `index.html`, `css/`, `js/`, `icons/`, `manifest.webmanifest`, `sw.js`. Any HTTPS static host works, for example GitHub Pages, Netlify or Cloudflare Pages. There is no build step.
+Requires Node 20 or later.
 
-## 3. On the iPhone
+```sh
+npm install      # lint tools only; the app itself has no dependencies
+npm start        # http://127.0.0.1:5501/
+npm test         # unit tests (node:test)
+npm run lint     # ESLint
+npm run check    # both, as CI runs them
+```
 
-Open the hosted URL in **Safari** → Share → **Add to Home Screen**. Open Hesab → ⚙︎ → paste the Script URL and the token → **Connect**.
+GitHub Actions runs lint and tests on every push to `main` and on pull requests.
 
-The token is stored only on that phone.
+When releasing, bump `VERSION` in `track.js` and `package.json`, and the cache name in `sw.js`, so installed phones pick up the new files.
+
+## Hosting
+
+Any HTTPS static host works (GitHub Pages, Netlify, Cloudflare Pages). Google sign-in only works on origins added to the Google Cloud OAuth client, and the Picker API key is restricted to the production domain.

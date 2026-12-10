@@ -1,8 +1,8 @@
 // Offline shell: the app's own files are cached; calls to Google are never intercepted.
-const VERSION = 'hesab-v34';
+const VERSION = 'hesab-v36';
 const SHELL = [
   './', 'index.html', 'manifest.webmanifest', 'app.css',
-  'app.js', 'engine.js', 'api.js', 'format.js', 'charts.js', 'icons.js', 'demo.js', 'data.js', 'install.js', 'google.js', 'track.js', 'lists.js', 'qrcode.js', 'privacy.html',
+  'app.js', 'engine.js', 'api.js', 'format.js', 'charts.js', 'icons.js', 'demo.js', 'data.js', 'install.js', 'google.js', 'track.js', 'lists.js', 'qrcode.js', 'config.js', 'account.js', 'account-ui.js', 'vendor/supabase.js', 'privacy.html',
   'icon.svg',
   'hesab-icon.svg',
   'favicon.svg',
@@ -26,10 +26,14 @@ self.addEventListener('fetch', (e) => {
   e.respondWith(
     fetch(e.request)
       .then((res) => {
-        const copy = res.clone();
-        caches.open(VERSION).then((c) => c.put(e.request, copy));
+        // Only keep good answers: a 404 or a server error must never replace a working copy.
+        if (res.ok && res.type === 'basic') {
+          const copy = res.clone();
+          e.waitUntil(caches.open(VERSION).then((c) => c.put(e.request, copy)));
+        }
         return res;
       })
-      .catch(() => caches.match(e.request).then((r) => r || caches.match('index.html'))),
+      // Offline: the cached file, or the app itself for a page; never the app's HTML in place of a script.
+      .catch(() => caches.match(e.request).then((r) => r || (e.request.mode === 'navigate' ? caches.match('index.html') : Response.error()))),
   );
 });

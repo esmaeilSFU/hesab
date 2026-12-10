@@ -105,8 +105,9 @@ export function importCSV(snap, text) {
     let cat = known.get(name.toLowerCase());
     if (!cat) {
       const income = /income/i.test(r[iType] || '') || /income|salary/i.test(name);
-      const fixed = /fixed/i.test(r[iExp] || '');
-      cat = { name, type: income ? 'Income' : 'Expense', expenseType: income ? '' : fixed ? 'Fixed' : 'Variable', order: snap.categories.length + 1 };
+      const exp = String(r[iExp] || '');
+      const expenseType = income ? '' : /fixed/i.test(exp) ? 'Fixed' : /invest/i.test(exp) ? 'Invest' : 'Variable';
+      cat = { name, type: income ? 'Income' : 'Expense', expenseType, order: snap.categories.length + 1 };
       snap.categories.push(cat); known.set(name.toLowerCase(), cat);
     }
     const note = iNote >= 0 ? String(r[iNote] || '').trim() : '';
