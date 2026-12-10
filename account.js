@@ -176,8 +176,17 @@ export async function signIn({ email, password }) {
 }
 
 /** Leaves the app for Google's sign-in page and comes back signed in. */
+let googleCheck = null;
+/** Whether Google sign-in is turned on for this project (asked once). Unknown counts as on. */
+function googleEnabled() {
+  googleCheck ||= fetch(`${SUPABASE.url}/auth/v1/settings`, { headers: { apikey: SUPABASE.anonKey } })
+    .then((r) => (r.ok ? r.json() : null)).then((j) => j?.external?.google !== false).catch(() => true);
+  return googleCheck;
+}
+
 export async function signInWithGoogle() {
   await need();
+  if (!(await googleEnabled())) { googleCheck = null; throw new Error('Google sign-in isn’t available yet. Use your email address instead.'); }
   await call(client.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: appURL(), queryParams: { prompt: 'select_account' } } }));
 }
 

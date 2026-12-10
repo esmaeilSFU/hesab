@@ -2097,10 +2097,30 @@ const WANT_CLOUD = 'hesab.wantCloud'; // "sign in, then use the account": surviv
 function afterSignIn() {
   // Asked for in the last half hour (an abandoned sign-in sheet doesn't count later).
   if (Date.now() - Number(sessionStorage.getItem(WANT_CLOUD) || 0) < 30 * 60000) { connectCloud(); return; }
+  if (isLocal() && state.snapshot) { offerCloud(); return; }
   if (!isCloud()) return;
   // Someone else signed in on this device: their budget replaces the one shown.
   if (store.get(LS.cloudUser) !== account.userId()) { forgetCloudBudget(); connectCloud(); return; }
   refresh({ quiet: true });
+}
+
+/** Signed in with a budget that is only on this device: offer once (per account) to keep it in the account. */
+function offerCloud() {
+  const key = 'hesab.cloudOffer.' + account.userId();
+  if (store.get(key)) return;
+  const n = state.snapshot.transactions.length;
+  openSheet(`
+    <div class="sheet-scroll auth center-panel">
+      <span class="auth-icon">${icon('sync', 28)}</span>
+      <h2 class="auth-title">Save your budget to your account?</h2>
+      <p class="auth-lead">Your budget${n ? ` (${n} ${n === 1 ? 'entry' : 'entries'})` : ''} is only on this device right now. Keep it in your Hesab account to have it on every phone and computer you sign in to, and to get it back if this device is lost.</p>
+      <button class="primary" id="offerYes">Save to my account</button>
+      <button class="ghost" id="offerNo">Not now</button>
+      <p class="hint">You can do this later in Settings → Data &amp; sync.</p>
+    </div>`, { onMount: (wrap) => {
+    $('#offerYes', wrap).addEventListener('click', () => { store.set(key, '1'); connectCloud(); });
+    $('#offerNo', wrap).addEventListener('click', () => { store.set(key, '1'); closeSheet(); });
+  } });
 }
 
 function busySheet(text) {

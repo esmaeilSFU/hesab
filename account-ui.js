@@ -166,9 +166,10 @@ export function openAuth(view = 'signin', { email = '' } = {}) {
     wireEyes(wrap);
     wrap.querySelectorAll('[data-view]').forEach((b) => b.addEventListener('click', () => openAuth(b.dataset.view, { email: $('#authEmail', wrap).value })));
     $('#authGoogle', wrap)?.addEventListener('click', async (ev) => {
-      ev.currentTarget.disabled = true;
+      const btn = ev.currentTarget;
+      btn.disabled = true;
       try { sessionStorage.setItem(OAUTH_FLAG, '1'); await account.signInWithGoogle(); }
-      catch (err) { sessionStorage.removeItem(OAUTH_FLAG); showError(wrap, err.message); ev.currentTarget.disabled = false; }
+      catch (err) { sessionStorage.removeItem(OAUTH_FLAG); showError(wrap, err.message); btn.disabled = false; }
     });
     $('#authForm', wrap).addEventListener('submit', async (ev) => {
       ev.preventDefault();
