@@ -2,7 +2,7 @@ import js from '@eslint/js';
 import globals from 'globals';
 
 export default [
-  { ignores: ['node_modules/', 'vendor/', 'qrcode.js', 'Code.gs'] },
+  { ignores: ['node_modules/', 'vendor/', 'qrcode.js', 'Code.gs', 'www/', 'android/', 'ios/'] },
   js.configs.recommended,
   {
     files: ['**/*.js'],

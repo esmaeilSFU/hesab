@@ -2260,6 +2260,7 @@ function deleteNote() {
   }
   startAccounts();
   track.ping(mode());
-  if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+  // The store apps already carry every file, so only the website needs the offline cache.
+  if ('serviceWorker' in navigator && location.protocol === 'https:' && !install.isNativeApp()) navigator.serviceWorker.register('sw.js').catch(() => {});
 })();
 

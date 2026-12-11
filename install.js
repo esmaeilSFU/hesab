@@ -7,7 +7,9 @@ const ua = navigator.userAgent;
 export const isIOS = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
 export const isAndroid = /Android/.test(ua);
 export const isMobile = isIOS || isAndroid;
-export const isStandalone = () => window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+// True inside the App Store / Google Play app (Capacitor), where there is nothing to install.
+export const isNativeApp = () => !!window.Capacitor?.isNativePlatform?.();
+export const isStandalone = () => isNativeApp() || window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 const inAppBrowser = /FBAN|FBAV|Instagram|Line\/|Telegram|WhatsApp|Snapchat|LinkedInApp/i.test(ua);
 const iosSafari = isIOS && /Safari/.test(ua) && !/CriOS|FxiOS|EdgiOS|OPiOS/.test(ua);
 

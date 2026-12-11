@@ -1,0 +1,12 @@
+{
+  "appId": "io.github.esmaeilsfu.hesab",
+  "appName": "Hesab",
+  "webDir": "www",
+  "backgroundColor": "#FAF7F2",
+  "android": {
+    "allowMixedContent": false
+  },
+  "ios": {
+    "contentInset": "never"
+  }
+}

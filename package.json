@@ -12,9 +12,16 @@
     "test": "node --test --test-reporter=spec \"tests/*.test.js\"",
     "lint": "eslint .",
     "check": "npm run lint && npm test",
-    "vendor": "node -e \"require('fs').copyFileSync('node_modules/@supabase/supabase-js/dist/umd/supabase.js','vendor/supabase.js')\""
+    "vendor": "node -e \"require('fs').copyFileSync('node_modules/@supabase/supabase-js/dist/umd/supabase.js','vendor/supabase.js')\"",
+    "build:www": "node scripts/build-www.js",
+    "native:sync": "npm run build:www && npx cap sync",
+    "android": "npm run native:sync && npx cap open android"
   },
   "devDependencies": {
+    "@capacitor/android": "^9.1.1",
+    "@capacitor/cli": "^9.1.1",
+    "@capacitor/core": "^9.1.1",
+    "@capacitor/ios": "^9.1.1",
     "@eslint/js": "^10.0.1",
     "@supabase/supabase-js": "^2.120.0",
     "eslint": "^10.16.0",

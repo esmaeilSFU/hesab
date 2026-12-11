@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Hesab</string>
+    <string name="title_activity_main">Hesab</string>
+    <string name="package_name">io.github.esmaeilsfu.hesab</string>
+    <string name="custom_url_scheme">io.github.esmaeilsfu.hesab</string>
+</resources>

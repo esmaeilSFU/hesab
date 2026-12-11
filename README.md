@@ -52,6 +52,15 @@ GitHub Actions runs lint and tests on every push to `main` and on pull requests.
 
 When releasing, bump `VERSION` in `track.js` and `package.json`, and the cache name in `sw.js`, so installed phones pick up the new files.
 
+## iPhone and Android apps
+
+The store apps are the same web code packed with [Capacitor](https://capacitorjs.com) (`capacitor.config.json`, `android/`, `ios/`).
+`npm run build:www` copies the app into `www/`; `npm run native:sync` also copies it into both native projects.
+
+- **Android:** `npm run android` opens the project in Android Studio. Without Android Studio, the *Native apps* GitHub Action builds a test APK (Actions → the run → Artifacts).
+- **iPhone:** needs a Mac to build, so the *Native apps* GitHub Action builds it on a cloud Mac. App Store releases also need an Apple Developer account.
+- Not yet working inside the store apps: Google sign-in and Google Sheets (Google blocks sign-in inside embedded app views; it needs the system browser and a link back to the app).
+
 ## Hosting
 
 Any HTTPS static host works (GitHub Pages, Netlify, Cloudflare Pages). Google sign-in only works on origins added to the Google Cloud OAuth client, and the Picker API key is restricted to the production domain.
