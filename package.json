@@ -5,7 +5,7 @@
   "description": "A weekly budget web app that works offline and can sync with your own Google Sheet.",
   "type": "module",
   "engines": {
-    "node": ">=20"
+    "node": ">=24"
   },
   "scripts": {
     "start": "node scripts/serve.js",
