@@ -38,7 +38,7 @@ There is no build step: the files in the root are served as they are.
 
 ## Development
 
-Requires Node 20 or later.
+Requires Node 24 or later (Capacitor needs it).
 
 ```sh
 npm install      # lint tools only; the app itself has no dependencies
