@@ -2,6 +2,7 @@ import { Engine, todayISO, kindOf, isIncome, isVariable, isInvest, parseRepeat, 
 import { Api } from './api.js';
 import { demoSnapshot } from './demo.js';
 import { starterSnapshot, loadLocal, saveLocal, clearLocal, newId, toCSV, importCSV, toBackup, fromBackup, saveFile } from './data.js';
+import { openSetup, loadDraft, clearDraft } from './setup.js';
 import { money, compact, shortDate, dayTitle, weekRange, esc, catStyle } from './format.js';
 import { icon } from './icons.js';
 import * as chart from './charts.js';
@@ -107,6 +108,7 @@ const catByName = (n) => categories().find((c) => c.name === n);
 function useMode(m, snap) {
   const prev = mode();
   store.set(LS.mode, m);
+  if (m !== 'demo') clearDraft(); // a budget is in use: the setup answers have done their job
   if (m !== 'sheet') [LS.url, LS.token].forEach((k) => store.set(k, null));
   if (m !== 'google' && prev === 'google') { g.signOut(); sheetsClient = null; lists.setRemote(null); }
   if (m !== 'cloud' && prev === 'cloud') { cloudClient = null; store.set(LS.cloudUser, null); lists.setRemote(null); }
@@ -395,12 +397,14 @@ function deleteCategory(name, moveTo = null) {
 // ───────────────────────────────────────────── Google: connect flows
 
 /** Called after the user is signed in: pick an existing sheet, or create a new one. */
-async function googleConnect(how) {
+async function googleConnect(how, starter = null) {
   if (!g.hasToken()) { g.signIn({ after: how }); return; }
   if (how === 'pick') { existingSheetChooser(); return; }
   try {
+    // A budget on this phone is used as it is; someone new answers the setup questions first.
+    if (!starter && isLocal() && state.snapshot) starter = structuredClone(state.snapshot);
+    if (!starter) { closeSheet(true); setUpBudget((snap) => googleConnect('create', snap)); return; }
     const local = isLocal() && state.snapshot?.transactions.length ? state.snapshot : null;
-    const starter = local ? structuredClone(local) : starterSnapshot();
     toast('Creating your Hesab sheet…');
     const sheet = await g.createSheet(starter);
     if (local && confirm(`Copy the ${local.transactions.length} entries on this phone into your new Google Sheet?`)) {
@@ -1930,9 +1934,19 @@ function categorySheet(name, newKind = 'variable') {
 
 // ---- welcome ----
 
+/** Someone new: asks the setup questions, then hands over the finished budget (or the standard one if skipped). */
+function setUpBudget(use) {
+  openSetup({ onDone: use, onSkip: () => use(starterSnapshot()) });
+}
+
 function startFresh() {
-  useMode('local', starterSnapshot());
-  toast('Your budget is ready. Tap + to add an expense.');
+  setUpBudget((snap) => {
+    state.tab = 'insights';
+    useMode('local', snap);
+    window.scrollTo({ top: 0 });
+    toast('Your budget is ready. Tap + to add an expense.');
+    autoAdd();
+  });
 }
 
 function welcomeView() {
@@ -2104,6 +2118,8 @@ function startAccounts() {
     if (linkError) toast(linkError, 'bad');
     accountUI.afterRedirect();
     if (isCloud()) refresh({ quiet: true });
+    // Reloaded in the middle of setting up a new account: carry on where they were.
+    else if (!mode() && account.signedIn() && loadDraft() && !sessionStorage.getItem(WANT_CLOUD)) connectCloud();
   });
 }
 
@@ -2186,7 +2202,9 @@ async function connectCloud() {
     return;
   }
   if (existing) { finishCloud(client, uid); return; }
-  uploadThenFinish(client, uid, here || starterSnapshot(), { replace: false });
+  if (here) { uploadThenFinish(client, uid, here, { replace: false }); return; }
+  closeSheet(true);
+  setUpBudget((snap) => uploadThenFinish(client, uid, snap, { replace: false }));
 }
 
 async function uploadThenFinish(client, uid, snap, { replace }) {

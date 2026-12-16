@@ -25,6 +25,7 @@ There is no build step: the files in the root are served as they are.
 | --- | --- |
 | `index.html`, `app.css`, `app.js` | The app shell, styles, views and state |
 | `engine.js` | Budget math (weeks, carry-over, months, plans) |
+| `setup.js` | First-time setup: the questions that build a new person's budget |
 | `data.js` | On-device storage, starter budget, CSV and backup |
 | `google.js`, `api.js`, `Code.gs` | Google Sheets sync, Apps Script client and backend |
 | `account.js`, `account-ui.js`, `config.js` | Hesab accounts (Supabase): sign-in logic, screens, project settings |
