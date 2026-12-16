@@ -1,6 +1,7 @@
 // Account screens: sign in, create account, reset password, set a new password, and the Account page
 // in Settings (profile, sign-in & security, sign out, delete account).
 import * as account from './account.js';
+import { isNative } from './native.js';
 import { esc } from './format.js';
 import { icon } from './icons.js';
 
@@ -168,8 +169,16 @@ export function openAuth(view = 'signin', { email = '' } = {}) {
     $('#authGoogle', wrap)?.addEventListener('click', async (ev) => {
       const btn = ev.currentTarget;
       btn.disabled = true;
-      try { sessionStorage.setItem(OAUTH_FLAG, '1'); await account.signInWithGoogle(); }
-      catch (err) { sessionStorage.removeItem(OAUTH_FLAG); showError(wrap, err.message); btn.disabled = false; }
+      try {
+        sessionStorage.setItem(OAUTH_FLAG, '1');
+        await account.signInWithGoogle();
+        // The website has left for Google by now; the phone app is still here, already signed in.
+        if (isNative()) { ui.closeSheet(); afterRedirect(); }
+      } catch (err) {
+        sessionStorage.removeItem(OAUTH_FLAG);
+        if (err.code !== 'cancelled') showError(wrap, err.message);
+        btn.disabled = false;
+      }
     });
     $('#authForm', wrap).addEventListener('submit', async (ev) => {
       ev.preventDefault();

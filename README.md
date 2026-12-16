@@ -26,6 +26,7 @@ There is no build step: the files in the root are served as they are.
 | `index.html`, `app.css`, `app.js` | The app shell, styles, views and state |
 | `engine.js` | Budget math (weeks, carry-over, months, plans) |
 | `setup.js` | First-time setup: the questions that build a new person's budget |
+| `native.js` | Google sign-in inside the Android and iPhone apps |
 | `data.js` | On-device storage, starter budget, CSV and backup |
 | `google.js`, `api.js`, `Code.gs` | Google Sheets sync, Apps Script client and backend |
 | `account.js`, `account-ui.js`, `config.js` | Hesab accounts (Supabase): sign-in logic, screens, project settings |
@@ -60,6 +61,7 @@ The store apps are the same web code packed with [Capacitor](https://capacitorjs
 
 - **Android:** `npm run android` opens the project in Android Studio. Without Android Studio, the *Native apps* GitHub Action builds a test APK (Actions → the run → Artifacts).
 - **iPhone:** needs a Mac to build, so the *Native apps* GitHub Action builds it on a cloud Mac. App Store releases also need an Apple Developer account.
+- **Google sign-in in the apps** (`native.js`) uses Google's own phone software. The app's package name and signing key must be registered as an *Android* OAuth client in the Google Cloud project of `GOOGLE.clientId` (`google.js`), and that client id must be listed in Supabase → Authentication → Google → Client IDs. GitHub signs test builds with the `ANDROID_TEST_KEYSTORE` secret. iPhone also needs an *iOS* client and its `GIDClientID` and URL scheme in `ios/App/App/Info.plist`.
 - Not yet working inside the store apps: Google sign-in and Google Sheets (Google blocks sign-in inside embedded app views; it needs the system browser and a link back to the app).
 
 ## Hosting

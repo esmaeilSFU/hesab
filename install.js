@@ -2,18 +2,19 @@
 // prompt, and a QR code that opens the app on a phone. iOS has no install API, so it gets
 // clear step-by-step instructions instead.
 import { icon } from './icons.js';
+import { isNative, publicURL } from './native.js';
 
 const ua = navigator.userAgent;
 export const isIOS = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
 export const isAndroid = /Android/.test(ua);
 export const isMobile = isIOS || isAndroid;
 // True inside the App Store / Google Play app (Capacitor), where there is nothing to install.
-export const isNativeApp = () => !!window.Capacitor?.isNativePlatform?.();
+export const isNativeApp = isNative;
 export const isStandalone = () => isNativeApp() || window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 const inAppBrowser = /FBAN|FBAV|Instagram|Line\/|Telegram|WhatsApp|Snapchat|LinkedInApp/i.test(ua);
 const iosSafari = isIOS && /Safari/.test(ua) && !/CriOS|FxiOS|EdgiOS|OPiOS/.test(ua);
 
-export const appURL = () => location.origin + location.pathname.replace(/index\.html$/, '');
+export const appURL = publicURL;
 
 // Android / desktop Chrome hand us a real install prompt.
 let deferred = null;

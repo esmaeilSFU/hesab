@@ -3,6 +3,7 @@ import { Api } from './api.js';
 import { demoSnapshot } from './demo.js';
 import { starterSnapshot, loadLocal, saveLocal, clearLocal, newId, toCSV, importCSV, toBackup, fromBackup, saveFile } from './data.js';
 import { openSetup, loadDraft, clearDraft } from './setup.js';
+import { openOutside } from './native.js';
 import { money, compact, shortDate, dayTitle, weekRange, esc, catStyle } from './format.js';
 import { icon } from './icons.js';
 import * as chart from './charts.js';
@@ -435,7 +436,7 @@ async function connectTo(sheet, { fromLink = false, join = false } = {}) {
     return true;
   } catch (e) {
     // No access yet: go straight to the step that gives it, instead of only reporting an error.
-    if (e.code === 'access' && join) joinSheet('failed');
+    if (e.code === 'access' && join) joinSheet(install.isNativeApp() && confirmedOutside !== sheet.id ? 'confirm' : 'failed');
     else if (e.code === 'access' && fromLink) {
       store.set(JOIN_KEY, JSON.stringify({ id: sheet.id, view: false }));
       joinSheet('link');
@@ -454,8 +455,8 @@ function existingSheetChooser() {
       <div class="card src-list" id="gList"><p class="empty">Looking in your Drive…</p></div>
       <h3 class="grp">Paste a sheet or invitation link</h3>
       <div class="share-row"><input class="share-url" id="gLink" type="url" inputmode="url" placeholder="Sheet link, or the link from an invitation email" aria-label="Google Sheet or invitation link"><button class="ghost" id="gOpen">Open</button></div>
-      <button class="ghost" id="gBrowse">Browse Google Drive</button>
-      <p class="hint">Someone shared a budget with you? Paste its link above, or find it with Browse Google Drive. You only do this once.</p>
+      ${install.isNativeApp() ? '<p class="hint">Someone shared a budget with you? Paste its link above. You only do this once.</p>'
+        : '<button class="ghost" id="gBrowse">Browse Google Drive</button>\n      <p class="hint">Someone shared a budget with you? Paste its link above, or find it with Browse Google Drive. You only do this once.</p>'}
     </div>`, {
     cls: 'tall',
     async onMount(wrap) {
@@ -468,7 +469,7 @@ function existingSheetChooser() {
         if (/[?&]join=/.test(raw)) { store.set(JOIN_KEY, JSON.stringify(inv)); joinSheet(); return; }
         connectTo({ id: inv.id, name: 'Google Sheet' }, { fromLink: true });
       });
-      $('#gBrowse', wrap).addEventListener('click', async () => {
+      $('#gBrowse', wrap)?.addEventListener('click', async () => {
         // iPhone Safari blocks the pop-up chooser, so there Google's full-page one is used.
         if (!g.pickerWorks()) { g.signIn({ after: 'browse', pick: true }); return; }
         try { const sheet = await g.pickSheet(); if (sheet) connectTo(sheet); } catch (e) { toast(e.message, 'bad'); }
@@ -479,7 +480,7 @@ function existingSheetChooser() {
         const files = [...joined.filter((b) => !own.some((f) => f.id === b.id)).map((b) => ({ id: b.id, name: b.name, shared: true, view: b.view })), ...own];
         list.innerHTML = files.length
           ? files.map((f) => `<button class="src" data-id="${esc(f.id)}" data-name="${esc(f.name)}" ${f.shared ? `data-shared="1" data-view="${f.view ? 1 : ''}"` : ''}><span class="src-ic">${icon(f.shared ? 'user' : 'list', 20)}</span><span class="src-t"><b>${esc(f.name)}</b><small>${f.shared ? `Shared with you${f.view ? ' · view only' : ''}` : `Edited ${esc(shortDate(f.modified.slice(0, 10)))}`}</small></span>${icon('right', 16)}</button>`).join('')
-          : '<p class="empty">No sheets yet. Create one, paste a link, or choose one in Google Drive.</p>';
+          : '<p class="empty">No sheets yet. Create one or paste a link.</p>';
         list.querySelectorAll('.src').forEach((b) => b.addEventListener('click', () => {
           if (b.dataset.shared) {
             store.set(JOIN_KEY, JSON.stringify({ id: b.dataset.id, view: !!b.dataset.view }));
@@ -570,7 +571,12 @@ function shareSheet() {
 const JOIN_KEY = 'hesab.join';
 const pendingJoin = () => { try { return JSON.parse(store.get(JOIN_KEY)); } catch { return null; } };
 
-/** why: '' (invited), 'link' (a pasted sheet link), 'cancelled' or 'failed' (came back without access). */
+// The phone app can't show Google's "choose this sheet" page, so someone else's sheet is confirmed once on the
+// website; Google then lets the app open it too, with the same account.
+let confirmedOutside = null; // id of the sheet whose page was opened this way
+
+/** why: '' (invited), 'link' (a pasted sheet link), 'confirm' (phone app: the website step is needed),
+ *  'cancelled' or 'failed' (came back without access). */
 function joinSheet(why = '') {
   const j = pendingJoin(); if (!j) return;
   if (isGoogle() && g.chosenSheet()?.id === j.id) { store.set(JOIN_KEY, null); toast('You\'re already on this budget.'); return; }
@@ -579,14 +585,18 @@ function joinSheet(why = '') {
     <div class="install-hero"><span class="g-badge">${icon('user', 30)}</span>
       <p>${why === 'failed' ? 'That Google account can\'t open this budget. Choose the <b>account the invitation was sent to</b>, or ask the owner to invite you again.'
         : why === 'cancelled' ? 'Not connected yet. If Google showed no sheet, choose the <b>account the invitation was sent to</b>.'
+        : why === 'confirm' ? 'One last step: confirm this sheet in your browser with the <b>same Google account</b>, then come back here.'
         : why === 'link' ? 'One last step: confirm this sheet with Google, using the <b>account that can open it</b>.'
         : `Someone shared a Hesab budget with you${j.view ? ' to view' : ''}. Use the <b>Google account the invitation was sent to</b>.`}</p></div>
-    <button class="primary" id="jGo">${why === 'failed' || why === 'cancelled' ? 'Try again with Google' : 'Join with Google'}</button>
+    <button class="primary" id="jGo">${why === 'confirm' ? 'Confirm in browser' : why === 'failed' || why === 'cancelled' ? 'Try again with Google' : 'Join with Google'}</button>
     ${why === 'failed' || why === 'cancelled' ? '<button class="txt-btn center" id="jWide">Still not working? Connect another way</button>' : ''}
-    <p class="hint center">Google shows you this one sheet: select it and you're in. Hesab can't see your other files.${isLocal() && state.snapshot?.transactions.length ? ' Your entries on this phone stay here; the app will show the shared budget.' : ''}</p>`, {
+    <p class="hint center">${install.isNativeApp() ? 'You only do this once for each shared budget.' : 'Google shows you this one sheet: select it and you\'re in.'} Hesab can't see your other files.${isLocal() && state.snapshot?.transactions.length ? ' Your entries on this phone stay here; the app will show the shared budget.' : ''}</p>`, {
     onMount(wrap) {
       $('#jLater', wrap).addEventListener('click', () => { store.set(JOIN_KEY, null); closeSheet(); });
-      $('#jGo', wrap).addEventListener('click', () => g.signIn({ after: 'join', pick: true, file: j.id }));
+      $('#jGo', wrap).addEventListener('click', () => {
+        if (install.isNativeApp() && (why === 'confirm' || why === 'failed')) { confirmedOutside = j.id; openOutside(g.joinLink(j.id, j.view ? 'reader' : '')); return; }
+        g.signIn({ after: 'join', pick: true, file: j.id });
+      });
       $('#jWide', wrap)?.addEventListener('click', () => {
         if (confirm('Google will ask to let Hesab open all your Google Sheets and may show a warning. If there is a checkbox for Google Sheets, tick it. Hesab only uses this budget. Continue?')) g.signIn({ after: 'join', sheets: true });
       });
@@ -2099,7 +2109,12 @@ document.addEventListener('change', async (ev) => {
   try { const text = await file.text(); const snap = fromBackup(text); try { lists.importData(JSON.parse(text).data?.lists); } catch {} useMode('local', snap); toast(`Welcome back · ${snap.transactions.length} entries restored`); }
   catch (err) { toast(err.message, 'bad'); }
 });
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') refresh({ quiet: true }); });
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible') return;
+  // Back from confirming a shared sheet in the browser.
+  if (confirmedOutside && pendingJoin()?.id === confirmedOutside && g.hasToken()) { finishJoin(); return; }
+  refresh({ quiet: true });
+});
 
 // ───────────────────────────────────────────── account
 
@@ -2259,6 +2274,18 @@ function deleteNote() {
 
 // ───────────────────────────────────────────── boot
 
+/** Carries on with what Google sign-in was for. On the website this runs after the page comes back. */
+function afterGoogle(back) {
+  if (back.ok && back.after === 'join') finishJoin();
+  else if (back.after === 'join' && pendingJoin()) { if (back.message) toast(back.message, 'bad'); joinSheet('cancelled'); }
+  else if (back.ok && back.after === 'browse') { if (back.picked[0]) connectTo({ id: back.picked[0], name: 'Google Sheet' }); else existingSheetChooser(); }
+  else if (back.ok && (back.after === 'create' || back.after === 'pick')) googleConnect(back.after);
+  else if (back.ok) refresh();
+  else if (!['interaction_required', 'login_required', 'consent_required', 'account_selection_required'].includes(back.error)) {
+    toast(back.message || (back.error === 'access_denied' ? 'Google sign-in was cancelled.' : 'Google sign-in did not finish. Try again.'), 'bad');
+  }
+}
+
 (function boot() {
   // Opened from a "join this budget" invitation link?
   const qp = new URLSearchParams(location.search);
@@ -2266,6 +2293,7 @@ function deleteNote() {
     store.set(JOIN_KEY, JSON.stringify({ id: qp.get('join').replace(/[^a-zA-Z0-9_-]/g, ''), view: qp.has('view') }));
     history.replaceState(null, '', location.pathname + location.hash);
   }
+  g.onNativeSignIn(afterGoogle);
   // Coming back from Google's sign-in page?
   const back = g.handleRedirect();
   // Earlier versions had no mode flag: a saved URL means the Apps Script sheet.
@@ -2280,14 +2308,7 @@ function deleteNote() {
   if (back) {
     if (!state.engine) setSnapshot(isLocal() ? loadLocal() || starterSnapshot() : starterSnapshot());
     render();
-    if (back.ok && back.after === 'join') finishJoin();
-    else if (back.after === 'join' && pendingJoin()) joinSheet('cancelled');
-    else if (back.ok && back.after === 'browse') { if (back.picked[0]) connectTo({ id: back.picked[0], name: 'Google Sheet' }); else existingSheetChooser(); }
-    else if (back.ok && (back.after === 'create' || back.after === 'pick')) googleConnect(back.after);
-    else if (back.ok) refresh();
-    else if (!['interaction_required', 'login_required', 'consent_required', 'account_selection_required'].includes(back.error)) {
-      toast(back.error === 'access_denied' ? 'Google sign-in was cancelled.' : 'Google sign-in did not finish. Try again.', 'bad');
-    }
+    afterGoogle(back);
   } else {
     // Google tokens last an hour; renew quietly once per launch if we've signed in before.
     if (m === 'google' && !g.hasToken() && g.trySilentRefresh('sync')) return;

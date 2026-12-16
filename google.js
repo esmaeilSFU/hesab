@@ -2,6 +2,7 @@
 // Google Picker to choose a spreadsheet, and direct Sheets API calls from the phone.
 // Scope is drive.file: the app can only open sheets the user picks or that it created.
 import { ApiError } from './api.js';
+import * as native from './native.js';
 import { todayISO, parseRepeat, repeatValue } from './engine.js';
 
 export const GOOGLE = {
@@ -17,7 +18,7 @@ export const GOOGLE = {
 // The access token is kept only in sessionStorage (this app window, cleared when it closes), never in
 // localStorage, so other pages on the same site can't read it. 'exp' in localStorage only remembers that
 // this phone signed in before, so a closed-and-reopened app can sign back in silently.
-const K = { token: 'hesab.g.token', tokenExp: 'hesab.g.tokenExp', exp: 'hesab.g.exp', state: 'hesab.g.state', sheet: 'hesab.g.sheet', after: 'hesab.g.after', silent: 'hesab.g.silentTried', hint: 'hesab.g.hint' };
+const K = { token: 'hesab.g.token', tokenExp: 'hesab.g.tokenExp', exp: 'hesab.g.exp', state: 'hesab.g.state', sheet: 'hesab.g.sheet', after: 'hesab.g.after', silent: 'hesab.g.silentTried', hint: 'hesab.g.hint', wide: 'hesab.g.wide' };
 const ss = {
   get: (k) => { try { return sessionStorage.getItem(k); } catch { return null; } },
   set: (k, v) => { try { v == null ? sessionStorage.removeItem(k) : sessionStorage.setItem(k, v); } catch {} },
@@ -27,7 +28,7 @@ const ls = {
   set: (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch {} },
 };
 
-export const redirectURI = () => location.origin + location.pathname.replace(/index\.html$/, '');
+export const redirectURI = () => native.publicURL();
 
 // ───────────── auth
 
@@ -35,8 +36,62 @@ export function token() {
   const t = ss.get(K.token), exp = Number(ss.get(K.tokenExp) || 0);
   return t && exp - Date.now() > 60_000 ? t : null;
 }
-export const hasToken = () => !!token();
 export const signedInBefore = () => !!ls.get(K.exp);
+/** In the phone app the sign-in lasts: the phone gives a new token whenever one is needed. */
+export const hasToken = () => !!token() || (native.isNative() && signedInBefore() && !blocked);
+
+// ── phone app: tokens come from the phone's Google software instead of a page visit
+let blocked = false;  // renewing failed; wait until the person taps "Sign in"
+let refused = null;   // a token Google no longer accepts
+let asking = null;
+let onNative = () => {};
+/** fn gets the same answer handleRedirect() gives on the website. */
+export const onNativeSignIn = (fn) => { onNative = fn; };
+
+/** The phone keeps tokens itself and doesn't say how old one is, so ask it again after a few minutes. */
+function nativeToken() {
+  asking ||= (async () => {
+    const t = await native.accessToken(GOOGLE.clientId, ls.get(K.wide) ? [GOOGLE.scope, GOOGLE.sheetsScope] : [GOOGLE.scope]);
+    if (!t || t === refused) throw new Error('expired');
+    ss.set(K.token, t);
+    ss.set(K.tokenExp, String(Date.now() + 6 * 60_000));
+    ls.set(K.exp, String(Date.now()));
+    return t;
+  })().finally(() => { asking = null; });
+  return asking;
+}
+
+/** A token that works now, or an 'auth' / 'network' error. */
+async function freshToken(message = 'Your Google sign-in expired.') {
+  const t = token();
+  if (t) return t;
+  if (!native.isNative() || !hasToken()) throw new ApiError('auth', message);
+  try { return await nativeToken(); }
+  catch (err) {
+    if (native.reason(err) === 'network') throw new ApiError('network', 'Could not reach Google.');
+    blocked = true;
+    throw new ApiError('auth', message);
+  }
+}
+
+/** Google refused the current token (401). */
+function expired() {
+  refused = ss.get(K.token);
+  ss.set(K.tokenExp, String(Date.now()));
+  throw new ApiError('auth', 'Your Google sign-in expired.');
+}
+
+async function nativeSignIn({ after, sheets }) {
+  if (sheets) ls.set(K.wide, '1');
+  blocked = false;
+  ss.set(K.tokenExp, null);
+  try { await nativeToken(); onNative({ ok: true, after, picked: [] }); }
+  catch (err) {
+    const why = native.reason(err);
+    blocked = signedInBefore() && why !== 'network';
+    onNative({ ok: false, after, error: why === 'cancelled' ? 'access_denied' : why, message: native.REASONS[why] });
+  }
+}
 
 /**
  * Sends the browser to Google. `after` is remembered and returned by handleRedirect().
@@ -45,6 +100,7 @@ export const signedInBefore = () => !!ls.get(K.exp);
  * frame, so it doesn't depend on the cookies iPhone Safari blocks.
  */
 export function signIn({ silent = false, after = '', sheets = false, pick = false, file = '' } = {}) {
+  if (native.isNative()) { nativeSignIn({ after, sheets }); return; }
   const state = crypto.getRandomValues(new Uint32Array(2)).join('-');
   ls.set(K.state, state);
   ls.set(K.after, after);
@@ -106,7 +162,7 @@ export async function rememberAccount() {
 
 /** Tries a silent sign-in at most once per app launch. Returns true if it navigated away. */
 export function trySilentRefresh(after = '') {
-  if (hasToken() || !signedInBefore() || sessionStorage.getItem(K.silent)) return false;
+  if (native.isNative() || hasToken() || !signedInBefore() || sessionStorage.getItem(K.silent)) return false;
   sessionStorage.setItem(K.silent, '1');
   signIn({ silent: true, after });
   return true;
@@ -115,15 +171,15 @@ export function trySilentRefresh(after = '') {
 export function signOut() {
   const t = ss.get(K.token) || ls.get(K.token);
   if (t) fetch('https://oauth2.googleapis.com/revoke?token=' + encodeURIComponent(t), { method: 'POST', mode: 'no-cors' }).catch(() => {});
-  [K.token, K.exp, K.sheet, K.after, K.hint].forEach((k) => ls.set(k, null));
+  if (native.isNative()) { native.signOut(); blocked = false; }
+  [K.token, K.exp, K.sheet, K.after, K.hint, K.wide].forEach((k) => ls.set(k, null));
   [K.token, K.tokenExp].forEach((k) => ss.set(k, null));
 }
 
 // ───────────── sharing (Drive permissions on the budget sheet)
 
 async function drive(path, { method = 'GET', body } = {}) {
-  const t = token();
-  if (!t) throw new ApiError('auth', 'Your Google sign-in expired.');
+  const t = await freshToken();
   let res;
   try {
     res = await fetch('https://www.googleapis.com/drive/v3/' + path, {
@@ -131,7 +187,7 @@ async function drive(path, { method = 'GET', body } = {}) {
       body: body ? JSON.stringify(body) : undefined,
     });
   } catch { throw new ApiError('network', navigator.onLine ? 'Could not reach Google.' : 'You are offline.'); }
-  if (res.status === 401) { ss.set(K.tokenExp, String(Date.now())); throw new ApiError('auth', 'Your Google sign-in expired.'); }
+  if (res.status === 401) expired();
   if (res.status === 204) return {};
   const json = await res.json().catch(() => ({}));
   if (!res.ok) {
@@ -180,7 +236,7 @@ export async function readJoined() {
   const id = await findJoinedFile();
   if (!id) return [];
   try {
-    const res = await fetch(`https://www.googleapis.com/drive/v3/files/${id}?alt=media`, { headers: { Authorization: 'Bearer ' + token() } });
+    const res = await fetch(`https://www.googleapis.com/drive/v3/files/${id}?alt=media`, { headers: { Authorization: 'Bearer ' + await freshToken() } });
     const j = res.ok ? await res.json() : null;
     return Array.isArray(j?.budgets) ? j.budgets.filter((b) => b && /^[\w-]+$/.test(b.id)) : [];
   } catch { return []; }
@@ -192,7 +248,7 @@ export async function saveJoined(entry) {
   list.unshift({ id: entry.id, name: String(entry.name || 'Shared budget').slice(0, 80), view: !!entry.view, joined: new Date().toISOString() });
   const body = JSON.stringify({ app: 'hesab', budgets: list.slice(0, 20) });
   const id = await findJoinedFile();
-  const t = token();
+  const t = await freshToken();
   if (id) {
     await fetch(`https://www.googleapis.com/upload/drive/v3/files/${id}?uploadType=media`, { method: 'PATCH', headers: { Authorization: 'Bearer ' + t, 'Content-Type': 'application/json' }, body });
     return;
@@ -227,8 +283,7 @@ function loadPicker() {
 
 /** Opens Google's file picker filtered to spreadsheets. Resolves { id, name } or null. */
 export async function pickSheet() {
-  const t = token();
-  if (!t) throw new ApiError('auth', 'Sign in with Google first.');
+  const t = await freshToken('Sign in with Google first.');
   await loadPicker();
   const g = window.google.picker;
   return new Promise((resolve) => {
@@ -254,8 +309,7 @@ export const pickerWorks = () => !(/iPhone|iPad|iPod/.test(navigator.userAgent) 
 
 /** Spreadsheets this app can already open (created by Hesab, or chosen once in the Picker on any device). */
 export async function listAppSheets() {
-  const t = token();
-  if (!t) throw new ApiError('auth', 'Sign in with Google first.');
+  const t = await freshToken('Sign in with Google first.');
   const qs = new URLSearchParams({
     q: "mimeType='application/vnd.google-apps.spreadsheet' and trashed=false",
     fields: 'files(id,name,modifiedTime)', orderBy: 'modifiedTime desc', pageSize: '25',
@@ -263,7 +317,7 @@ export async function listAppSheets() {
   let res;
   try { res = await fetch('https://www.googleapis.com/drive/v3/files?' + qs, { headers: { Authorization: 'Bearer ' + t } }); }
   catch { throw new ApiError('network', navigator.onLine ? 'Could not reach Google.' : 'You are offline.'); }
-  if (res.status === 401) { ss.set(K.tokenExp, String(Date.now())); throw new ApiError('auth', 'Your Google sign-in expired.'); }
+  if (res.status === 401) expired();
   if (!res.ok) throw new ApiError('google', `Google returned an error (${res.status}).`);
   return ((await res.json()).files || []).map((f) => ({ id: f.id, name: f.name, modified: f.modifiedTime }));
 }
@@ -289,8 +343,7 @@ const LEDGER_HEAD = ['Timestamp', 'Date', 'Amount', 'Type', 'Expense Type', 'Cat
 const LISTS_HEAD = ['Kind', 'Id', 'Parent', 'Text', 'Done', 'Order', 'Updated', 'Deleted', 'Note: edited by the Hesab app'];
 
 async function call(path, { method = 'GET', body } = {}) {
-  const t = token();
-  if (!t) throw new ApiError('auth', 'Your Google sign-in expired.');
+  const t = await freshToken();
   let res;
   try {
     res = await fetch(BASE + path, {
@@ -301,7 +354,7 @@ async function call(path, { method = 'GET', body } = {}) {
   } catch {
     throw new ApiError('network', navigator.onLine ? 'Could not reach Google.' : 'You are offline.');
   }
-  if (res.status === 401) { ss.set(K.tokenExp, String(Date.now())); throw new ApiError('auth', 'Your Google sign-in expired.'); }
+  if (res.status === 401) expired();
   const json = await res.json().catch(() => ({}));
   if (!res.ok) {
     if (res.status === 403 || res.status === 404) throw new ApiError('access', 'Hesab can\'t open this sheet anymore. Choose it again in Settings.');
@@ -532,8 +585,7 @@ export async function createSheet(starter) {
       { properties: { sheetId: 4, title: '_hesab', hidden: true }, data: [{ rowData: rows([['Created by Hesab', 'https://esmaeilsfu.github.io/hesab/'], ['Do not rename the Ledger, Categories or Budget tabs.', '']]) }] },
     ],
   };
-  const t = token();
-  if (!t) throw new ApiError('auth', 'Sign in with Google first.');
+  const t = await freshToken('Sign in with Google first.');
   const res = await fetch('https://sheets.googleapis.com/v4/spreadsheets', {
     method: 'POST', headers: { Authorization: 'Bearer ' + t, 'Content-Type': 'application/json' }, body: JSON.stringify(body),
   });

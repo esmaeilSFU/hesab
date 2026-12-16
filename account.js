@@ -2,6 +2,8 @@
 // deleting the account. Backed by Supabase Auth; the Supabase library is loaded only when accounts are
 // set up in config.js, so the app stays small and works the same without them.
 import { SUPABASE } from './config.js';
+import { GOOGLE } from './google.js';
+import * as native from './native.js';
 
 let client = null;
 let session = null;
@@ -13,7 +15,7 @@ let started = false; // init() has found out whether someone is signed in
 const listeners = new Set();
 
 export const configured = () => !!(SUPABASE.url && SUPABASE.anonKey);
-export const appURL = () => location.origin + location.pathname.replace(/index\.html$/, '');
+export const appURL = () => native.publicURL();
 
 /** Call fn(event) whenever the user signs in or out, or their profile changes. Returns an unsubscribe. */
 export function onChange(fn) { listeners.add(fn); return () => listeners.delete(fn); }
@@ -175,7 +177,6 @@ export async function signIn({ email, password }) {
   await call(client.auth.signInWithPassword({ email: email.trim(), password }));
 }
 
-/** Leaves the app for Google's sign-in page and comes back signed in. */
 let googleCheck = null;
 /** Whether Google sign-in is turned on for this project (asked once). Unknown counts as on. */
 function googleEnabled() {
@@ -184,9 +185,18 @@ function googleEnabled() {
   return googleCheck;
 }
 
+/** On the website: leaves for Google's page and comes back signed in. In the phone app: Google's own sheet, no page change. */
 export async function signInWithGoogle() {
   await need();
   if (!(await googleEnabled())) { googleCheck = null; throw new Error('Google sign-in isn’t available yet. Use your email address instead.'); }
+  if (native.isNative()) {
+    const proof = await native.identity(GOOGLE.clientId).catch((err) => {
+      const why = native.reason(err);
+      throw Object.assign(new Error(native.REASONS[why]), { code: why });
+    });
+    await call(client.auth.signInWithIdToken({ provider: 'google', token: proof.idToken, ...(proof.nonce ? { nonce: proof.nonce } : {}) }));
+    return;
+  }
   await call(client.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: appURL(), queryParams: { prompt: 'select_account' } } }));
 }
 
