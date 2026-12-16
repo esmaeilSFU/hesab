@@ -9,15 +9,15 @@ export const GOOGLE = {
   apiKey: 'AIzaSyDk0mK8YfxHjVHp7b4B4DxW_wYNJGhYyf8', // restricted to the Picker API on esmaeilsfu.github.io
   appId: '245754808267',
   scope: 'https://www.googleapis.com/auth/drive.file',
-  // Asked for only by someone joining a budget shared with them: drive.file can't open a sheet another
-  // person shared, so joiners also allow Hesab to open their Google Sheets.
+  // Fallback for joining a shared budget. Normally the joiner confirms that one sheet on Google's own page
+  // (signIn with pick), which needs only drive.file. This wider scope makes Google show extra warnings.
   sheetsScope: 'https://www.googleapis.com/auth/spreadsheets',
 };
 
 // The access token is kept only in sessionStorage (this app window, cleared when it closes), never in
 // localStorage, so other pages on the same site can't read it. 'exp' in localStorage only remembers that
 // this phone signed in before, so a closed-and-reopened app can sign back in silently.
-const K = { token: 'hesab.g.token', tokenExp: 'hesab.g.tokenExp', exp: 'hesab.g.exp', state: 'hesab.g.state', sheet: 'hesab.g.sheet', after: 'hesab.g.after', silent: 'hesab.g.silentTried', scope: 'hesab.g.scope' };
+const K = { token: 'hesab.g.token', tokenExp: 'hesab.g.tokenExp', exp: 'hesab.g.exp', state: 'hesab.g.state', sheet: 'hesab.g.sheet', after: 'hesab.g.after', silent: 'hesab.g.silentTried', hint: 'hesab.g.hint' };
 const ss = {
   get: (k) => { try { return sessionStorage.getItem(k); } catch { return null; } },
   set: (k, v) => { try { v == null ? sessionStorage.removeItem(k) : sessionStorage.setItem(k, v); } catch {} },
@@ -38,20 +38,44 @@ export function token() {
 export const hasToken = () => !!token();
 export const signedInBefore = () => !!ls.get(K.exp);
 
-/** Sends the browser to Google. `after` is remembered and returned by handleRedirect(). */
-export function signIn({ silent = false, after = '', sheets = false } = {}) {
+/**
+ * Sends the browser to Google. `after` is remembered and returned by handleRedirect().
+ * pick: Google also shows its file chooser as part of signing in, limited to `file` when given. Choosing a
+ * sheet there lets Hesab open it from then on, even when someone else owns it. It is a full page, not a
+ * frame, so it doesn't depend on the cookies iPhone Safari blocks.
+ */
+export function signIn({ silent = false, after = '', sheets = false, pick = false, file = '' } = {}) {
   const state = crypto.getRandomValues(new Uint32Array(2)).join('-');
   ls.set(K.state, state);
   ls.set(K.after, after);
-  const p = new URLSearchParams({
-    client_id: GOOGLE.clientId, redirect_uri: redirectURI(), response_type: 'token',
-    scope: sheets ? `${GOOGLE.scope} ${GOOGLE.sheetsScope}` : GOOGLE.scope, include_granted_scopes: 'true', state,
-  });
-  if (silent) p.set('prompt', 'none');
+  const p = authParams({ silent, sheets, pick, file, state, hint: ls.get(K.hint) });
+  if (!p.has('login_hint')) ls.set(K.hint, null); // another account may be chosen
   location.assign('https://accounts.google.com/o/oauth2/v2/auth?' + p);
 }
 
-/** Call once on load. Returns { ok, after, error } when we just came back from Google, else null. */
+/** The query for Google's sign-in page. */
+export function authParams({ silent, sheets, pick, file, state, hint }) {
+  const p = new URLSearchParams({
+    client_id: GOOGLE.clientId, redirect_uri: redirectURI(), response_type: 'token',
+    scope: sheets ? `${GOOGLE.scope} ${GOOGLE.sheetsScope}` : GOOGLE.scope, state,
+  });
+  if (pick) {
+    // Google allows no other scope here, so earlier grants are not merged in.
+    p.set('prompt', 'select_account consent');
+    p.set('trigger_onepick', 'true');
+    p.set('mimetypes', 'application/vnd.google-apps.spreadsheet');
+    if (file) p.set('file_ids', file);
+    return p;
+  }
+  p.set('include_granted_scopes', 'true');
+  if (silent) p.set('prompt', 'none');
+  else if (sheets) p.set('prompt', 'select_account');
+  // Same account as last time: no account list, and no mix-up on phones with several accounts.
+  if (hint && !sheets) p.set('login_hint', hint);
+  return p;
+}
+
+/** Call once on load. Returns { ok, after, error, picked } when we just came back from Google, else null. */
 export function handleRedirect() {
   if (!location.hash.includes('state=')) return null;
   const h = new URLSearchParams(location.hash.slice(1));
@@ -70,8 +94,14 @@ export function handleRedirect() {
   ls.set(K.exp, exp);
   ls.set(K.token, null); // drop a token saved by older versions
   ss.set(K.silent, null);
-  ss.set(K.scope, h.get('scope') || '');
-  return { ok: true, after };
+  return { ok: true, after, picked: (h.get('picked_file_ids') || '').split(',').filter((id) => /^[\w-]+$/.test(id)) };
+}
+
+/** Remembers which Google account is in use (on this device only), so renewing the sign-in goes straight to it. */
+export async function rememberAccount() {
+  if (ls.get(K.hint) || !hasToken()) return;
+  const email = (await drive('about?fields=user(emailAddress)')).user?.emailAddress;
+  if (email) ls.set(K.hint, email);
 }
 
 /** Tries a silent sign-in at most once per app launch. Returns true if it navigated away. */
@@ -85,12 +115,9 @@ export function trySilentRefresh(after = '') {
 export function signOut() {
   const t = ss.get(K.token) || ls.get(K.token);
   if (t) fetch('https://oauth2.googleapis.com/revoke?token=' + encodeURIComponent(t), { method: 'POST', mode: 'no-cors' }).catch(() => {});
-  [K.token, K.exp, K.sheet, K.after].forEach((k) => ls.set(k, null));
-  [K.token, K.tokenExp, K.scope].forEach((k) => ss.set(k, null));
+  [K.token, K.exp, K.sheet, K.after, K.hint].forEach((k) => ls.set(k, null));
+  [K.token, K.tokenExp].forEach((k) => ss.set(k, null));
 }
-
-/** True when this sign-in can open any of the user's Google Sheets (needed to join a shared budget). */
-export const canOpenSharedSheets = () => (ss.get(K.scope) || '').includes(GOOGLE.sheetsScope);
 
 // ───────────── sharing (Drive permissions on the budget sheet)
 
@@ -114,6 +141,11 @@ async function drive(path, { method = 'GET', body } = {}) {
     throw new ApiError('google', m || `Google returned an error (${res.status}).`);
   }
   return json;
+}
+
+/** Whether the signed-in account may change this sheet. */
+export async function canEdit(fileId) {
+  return (await drive(`files/${fileId}?fields=capabilities(canEdit)&supportsAllDrives=true`)).capabilities?.canEdit !== false;
 }
 
 /** People who can open the budget sheet. */
@@ -234,6 +266,14 @@ export async function listAppSheets() {
   if (res.status === 401) { ss.set(K.tokenExp, String(Date.now())); throw new ApiError('auth', 'Your Google sign-in expired.'); }
   if (!res.ok) throw new ApiError('google', `Google returned an error (${res.status}).`);
   return ((await res.json()).files || []).map((f) => ({ id: f.id, name: f.name, modified: f.modifiedTime }));
+}
+
+/** Finds the budget in an invitation link, a Google Sheets link, or a whole message containing one. */
+export function parseInvite(s) {
+  const raw = String(s || '');
+  const join = (raw.match(/[?&]join=([\w-]+)/) || [])[1];
+  const id = join || sheetIdFromLink(raw);
+  return id ? { id, view: !!join && /[?&]view=1/.test(raw) } : null;
 }
 
 /** Accepts a full Google Sheets link or a bare spreadsheet id. */
