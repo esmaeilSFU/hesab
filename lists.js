@@ -55,7 +55,7 @@ export function view(header) {
 
 function overview(header) {
   const lists = [...data.lists].sort((a, b) => (b.updated || 0) - (a.updated || 0));
-  return `${header('Lists', remote ? 'Shopping & to-do · shared' : 'Shopping & to-do · on this phone')}
+  return `${header('Lists', remote ? 'Shopping & to-do' : 'Shopping & to-do · on this phone')}
     ${lists.length ? `<div class="l-cards">${lists.map((l) => {
       const c = counts(l), total = c.left + c.done;
       return `<button class="card l-card" data-l="open" data-id="${l.id}">
@@ -72,7 +72,7 @@ function overview(header) {
       ${lists.length ? `<button class="txt-btn" data-l="backup">Back up lists</button>` : ''}
       <label class="txt-btn">Restore lists<input type="file" data-l-file accept=".json,application/json" hidden></label>
     </div>
-    <p class="hint center">${remote ? `Saved in your budget sheet${remote.canWrite ? '' : ' (view only)'}, so everyone who shares the budget sees the same lists.` : 'Lists are kept on this phone only. Back them up before changing phones.'}</p>`;
+    <p class="hint center">${remote ? `Saved with your budget${remote.canWrite ? '' : ' (view only)'}, so everyone who shares it sees the same lists.` : 'Lists are kept on this phone only. Back them up before changing phones.'}</p>`;
 }
 
 function detail(l) {
@@ -88,7 +88,7 @@ function detail(l) {
       ${c.done ? `<button class="txt-btn" data-l="clearDone">Remove ${c.done} done</button><button class="txt-btn" data-l="uncheck">Uncheck all</button>` : ''}
       <button class="txt-btn bad" data-l="deleteList">Delete list</button>
     </div>
-    <p class="hint center l-storage">${remote ? 'Saved in your budget sheet and shared with everyone who has access.' : 'Saved on this device.'}</p>`;
+    <p class="hint center l-storage">${remote ? 'Saved with your budget. Everyone who shares it sees this list.' : 'Saved on this device.'}</p>`;
 }
 
 function section(l, s) {

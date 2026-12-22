@@ -210,16 +210,6 @@ export async function listPeople(fileId) {
   return (r.permissions || []).filter((p) => p.type === 'user' || p.type === 'group').map((p) => ({ id: p.id, role: p.role, email: p.emailAddress || '', name: p.displayName || '' }));
 }
 
-/** Gives a Google account access to the sheet. Google emails them the invitation, with our message and join link. */
-export function invitePerson(fileId, { email, role, message }) {
-  const qs = new URLSearchParams({ sendNotificationEmail: 'true', emailMessage: message, supportsAllDrives: 'true' });
-  return drive(`files/${fileId}/permissions?${qs}`, { method: 'POST', body: { type: 'user', role: role === 'reader' ? 'reader' : 'writer', emailAddress: email } });
-}
-
-export function removePerson(fileId, permissionId) {
-  return drive(`files/${fileId}/permissions/${permissionId}?supportsAllDrives=true`, { method: 'DELETE' });
-}
-
 // ───────────── budgets joined on another screen
 // On iPhone an invitation link opens in Safari, not in the Home Screen app, and the two keep separate
 // storage. So a join is also written to a small file in the user's own Drive (created by Hesab, so its

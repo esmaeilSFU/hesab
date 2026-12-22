@@ -23,10 +23,10 @@
 <main>
   <p><a href="./">← Back to Hesab</a> · <a href="home.html">About Hesab</a></p>
   <h1>Privacy Policy</h1>
-  <p class="muted">Last updated: December 9, 2026</p>
+  <p class="muted">Last updated: December 21, 2026</p>
 
   <div class="card">
-    <p><b>In short:</b> Hesab never sees your money. Your entries, budgets and categories stay on your phone, or in a Google Sheet in <i>your</i> Google Drive if you choose to sync. The developer only receives anonymous usage counts, your email if you choose to give it, and your name and email if you create a Hesab account.</p>
+    <p><b>In short:</b> You choose where your budget is kept: only on your phone, in a Google Sheet in <i>your</i> Google Drive, or in your Hesab account. Hesab never connects to your bank, and your budget is not sold or used for advertising. Other people see it only if you invite them.</p>
   </div>
 
   <h2>1. Your budget data</h2>
@@ -35,19 +35,20 @@
     <li><b>Google Sheet sync (optional).</b> If you sign in with Google, Hesab asks for one permission: access to the Google Drive files <i>you choose or that Hesab creates</i> (the <code>drive.file</code> scope). Hesab cannot see any other file in your Drive, your email, or your contacts. Your entries travel directly between your phone and Google. They never pass through a Hesab server. The email address of the Google account you use is kept on your device, so renewing the sign-in goes to the right account; it is erased when you disconnect.</li>
     <li><b>Joining a budget someone shared with you.</b> You confirm that one sheet on Google's own page, and Hesab can then open it with the same narrow permission. If that doesn't work, you can choose to connect another way: only then does Hesab ask to open your Google Sheets (the <code>spreadsheets</code> scope). Hesab uses it only for the shared budget you joined; it never reads or changes your other sheets.</li>
     <li><b>Budgets you joined</b> are also noted in a small file Hesab creates in your own Google Drive (“Hesab · shared budgets.json”: the shared sheet's id and name), so Hesab on your other screens can offer them. You can delete it any time.</li>
-    <li><b>Sharing your budget.</b> When you invite someone in Hesab, Hesab asks Google to share your budget sheet with that email address, and Google emails them the invitation. You can remove their access in Hesab or in Google Drive.</li>
-    <li><b>Shopping lists</b> are stored on your phone and, if you use a Google Sheet, in a “Lists” tab of that sheet so everyone who shares the budget sees them. They are included in backups you save yourself.</li>
+    <li><b>Hesab account (optional).</b> If you choose to keep your budget in your Hesab account, your entries, categories, plans and shopping lists are stored on Hesab's database (section 2) so they sync between your devices.</li>
+    <li><b>Sharing your budget.</b> Sharing works through Hesab accounts. When you invite someone, Hesab stores the email address you enter until they answer, you cancel, or the invitation expires after 30 days. Hesab does not email them. They see your name and email with the invitation. After they join, everyone in the budget sees its entries, shopping lists, who added an entry, and each other's names and email addresses. You can remove people at any time, and they can leave.</li>
+    <li><b>Shopping lists</b> are stored on your phone and, with your budget, in your Hesab account or in a “Lists” tab of your Google Sheet, so everyone who shares the budget sees them. They are included in backups you save yourself.</li>
     <li>While you're signed in, the Google access token is kept only for the open app session and is cleared when you sign out.</li>
     <li>You can remove Hesab's access at any time at <a href="https://myaccount.google.com/permissions" target="_blank" rel="noopener">myaccount.google.com/permissions</a>.</li>
   </ul>
 
   <h2>2. Your Hesab account (optional)</h2>
   <ul>
-    <li><b>What is stored.</b> If you create an account, Hesab stores your email address, the name you give, how you sign in (email and password, or Google), and when the account was created. If you sign in with Google, Hesab receives only your name, email address and profile picture from Google. Your budget entries are not part of your account; they stay where you chose to keep them (section 1).</li>
+    <li><b>What is stored.</b> If you create an account, Hesab stores your email address, the name you give, how you sign in (email and password, or Google), and when the account was created. If you sign in with Google, Hesab receives only your name, email address and profile picture from Google. Your budget is stored with the account only if you choose to keep it there or share it (section 1).</li>
     <li><b>Passwords</b> are never stored as text: they are kept only as a secure one-way hash by the sign-in service. Hesab staff cannot see them.</li>
     <li><b>Where.</b> Accounts are run by <a href="https://supabase.com/privacy" target="_blank" rel="noopener">Supabase</a>, the database and sign-in service Hesab uses. Account emails (confirming your address, resetting your password) are sent through an email delivery service on Hesab's behalf.</li>
     <li><b>On your device,</b> Hesab keeps a sign-in session so you stay signed in. Signing out removes it.</li>
-    <li><b>Your choices.</b> You can change your name, change your password, sign out on all devices, or delete your account in <b>Settings → Account</b>. Deleting the account removes it and its profile from Hesab's servers; it cannot be undone.</li>
+    <li><b>Your choices.</b> You can change your name, change your password, sign out on all devices, or delete your account in <b>Settings → Account</b>. Deleting the account removes it, its profile and your own budget from Hesab's servers, also for people you shared that budget with; it cannot be undone. Entries you added to someone else's budget stay in that budget without your name.</li>
   </ul>
 
   <h2>3. Use of Google user data</h2>
@@ -58,7 +59,7 @@
   <ul>
     <li>a random device number created by the app (not linked to your name or account)</li>
     <li>event type (for example "opened" or "installed"), platform (iPhone, Android or computer) and app version</li>
-    <li>where your data is kept (on the device or Google Sheet) and your time zone</li>
+    <li>where your data is kept (on the device, Google Sheet or Hesab account) and your time zone</li>
   </ul>
   <p>It never includes amounts, categories, notes, your Google account or your sheet. You can turn this off in <b>Settings → Updates & privacy</b>.</p>
 

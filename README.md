@@ -13,7 +13,8 @@ The math matches the original spreadsheet: ISO weeks (Monday to Sunday), overspe
 ## Where the data lives
 
 - **On this device (default):** free and private. No account or server. Use **Backup & import → Save full backup** to move to a new phone, then **Restore from a backup** there.
-- **Google Sheet:** sign in with Google and pick or create a sheet. The app uses the `drive.file` scope, so it can only open sheets the user picks or that Hesab created. Budgets can be shared with another Google account.
+- **Google Sheet:** sign in with Google and pick or create a sheet. The app uses the `drive.file` scope, so it can only open sheets the user picks or that Hesab created.
+- **Sharing:** people share a budget through their Hesab accounts. The owner enters an email address; whoever is signed in with it sees the invitation in the app. No email or link is sent, and changes appear live for everyone. The access rules are in `supabase/schema.sql`, tested by `tests/sharing.test.js`.
 - **Hesab account (optional):** sign up with email and password or Google; a profile page with name, password, sign out on all devices and account deletion. Runs on Supabase and turns on once `config.js` is filled in; see [supabase/SETUP.md](supabase/SETUP.md). The budget itself is not stored in the account yet.
 - **Apps Script (advanced):** Settings → Data & sync → *Advanced: connect with an Apps Script link*. Open the sheet → Extensions → Apps Script, paste `Code.gs`, run `setupToken`, then deploy as a Web app (*Execute as*: Me, *Who has access*: Anyone) and paste the `/exec` URL and the token into Hesab. Every request needs the token.
 
@@ -26,6 +27,7 @@ There is no build step: the files in the root are served as they are.
 | `index.html`, `app.css`, `app.js` | The app shell, styles, views and state |
 | `engine.js` | Budget math (weeks, carry-over, months, plans) |
 | `setup.js` | First-time setup: the questions that build a new person's budget |
+| `sharing.js` | Sharing a budget between Hesab accounts: invite, accept, people, switch budgets |
 | `native.js` | Google sign-in inside the Android and iPhone apps |
 | `data.js` | On-device storage, starter budget, CSV and backup |
 | `google.js`, `api.js`, `Code.gs` | Google Sheets sync, Apps Script client and backend |

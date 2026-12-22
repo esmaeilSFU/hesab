@@ -905,3 +905,11 @@ main#view[data-tab="insights"] { gap: 10px; }
 .su-sum b { font-weight: 600; font-variant-numeric: tabular-nums; }
 .su-sum em { font-style: normal; font-size: 14px; color: var(--brand-text); }
 @media (max-width: 350px) { .su-row:has(.su-step) .cat-ic { display: none; } } /* room for the names */
+
+/* Sharing */
+.sh-invite { display: flex; align-items: center; gap: 10px; padding: 12px 14px; margin-bottom: 12px; }
+.sh-invite .primary.small { width: auto; flex: none; height: 40px; padding: 0 18px; margin: 0; }
+.sh-done { padding: 12px 14px; margin-top: 12px; }
+.sh-done p { margin: 0; line-height: 1.45; }
+.sh-done .txt-btn { padding-left: 0; }
+#shForm .primary { margin-top: 12px; }

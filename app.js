@@ -4,6 +4,7 @@ import { demoSnapshot } from './demo.js';
 import { starterSnapshot, loadLocal, saveLocal, clearLocal, newId, toCSV, importCSV, toBackup, fromBackup, saveFile } from './data.js';
 import { openSetup, loadDraft, clearDraft } from './setup.js';
 import { openOutside } from './native.js';
+import * as sharing from './sharing.js';
 import { money, compact, shortDate, dayTitle, weekRange, esc, catStyle } from './format.js';
 import { icon } from './icons.js';
 import * as chart from './charts.js';
@@ -24,7 +25,7 @@ import { CloudClient } from './cloud.js';
 //   cloud  — the Hesab account (Supabase), synced across devices
 //   demo   — sample data, never saved
 
-const LS = { mode: 'hesab.mode', url: 'hesab.url', token: 'hesab.token', cache: 'hesab.snapshot', synced: 'hesab.synced', queue: 'hesab.queue', cloudUser: 'hesab.cloudUser' };
+const LS = { mode: 'hesab.mode', url: 'hesab.url', token: 'hesab.token', cache: 'hesab.snapshot', synced: 'hesab.synced', queue: 'hesab.queue', cloudUser: 'hesab.cloudUser', cloudBudget: 'hesab.cloudBudget' };
 const store = {
   get(k) { try { return localStorage.getItem(k); } catch { return null; } },
   set(k, v) { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch {} },
@@ -57,14 +58,16 @@ const isRemote = () => mode() === 'sheet' || isGoogle() || isCloud();
 const isQueued = () => isGoogle() || isCloud();
 /** Signed in to the data source, so changes can be sent now. */
 const canSend = () => (isGoogle() ? g.hasToken() : isCloud() ? account.signedIn() && account.userId() === store.get(LS.cloudUser) : true);
-const canEditCategories = () => isLocal() || isDemo() || isCloud() || (isGoogle() && !!state.snapshot?.sheet?.template);
+const canEditCategories = () => isLocal() || isDemo() || (isCloud() && !isViewOnly()) || (isGoogle() && !!state.snapshot?.sheet?.template);
 /** Monthly plans live in Budget column C; the legacy Apps Script backend can't write them. */
 const canEditPlans = () => mode() !== 'sheet';
 const MAX_SPENDING_CATS = 30; // the sheet's report tabs hold up to 30 spending categories
 
-/** Joined someone's budget as a viewer: Google won't accept changes, so the app doesn't offer them. */
+/** Joined someone's budget as a viewer: changes would be refused, so the app doesn't offer them. */
 const VIEW_KEY = (id) => 'hesab.g.view.' + id;
-const isViewOnly = () => isGoogle() && store.get(VIEW_KEY(g.chosenSheet()?.id || '')) === '1';
+const isViewOnly = () => (isCloud() ? state.snapshot?.share?.role === 'viewer' : isGoogle() && store.get(VIEW_KEY(g.chosenSheet()?.id || '')) === '1');
+/** The budget in the Hesab account is used by more than one person. */
+const isShared = () => isCloud() && (state.snapshot?.share?.people?.length || 0) > 1;
 function viewOnlyStop() { if (!isViewOnly()) return false; toast('You can view this budget but not change it. Ask its owner for edit access.', 'bad'); return true; }
 
 /** Shopping lists follow the budget: in Google Sheet mode they're saved in its "Lists" tab too. */
@@ -79,7 +82,7 @@ const api = () => {
   if (isCloud()) {
     if (!account.configured()) return null;
     const uid = store.get(LS.cloudUser);
-    if (!cloudClient || cloudClient.user !== uid) { cloudClient = new CloudClient(() => state.snapshot); cloudClient.user = uid; }
+    if (!cloudClient || cloudClient.user !== uid) { cloudClient = new CloudClient(() => state.snapshot, store.get(LS.cloudBudget)); cloudClient.user = uid; }
     return cloudClient;
   }
   if (isGoogle()) {
@@ -112,7 +115,8 @@ function useMode(m, snap) {
   if (m !== 'demo') clearDraft(); // a budget is in use: the setup answers have done their job
   if (m !== 'sheet') [LS.url, LS.token].forEach((k) => store.set(k, null));
   if (m !== 'google' && prev === 'google') { g.signOut(); sheetsClient = null; lists.setRemote(null); }
-  if (m !== 'cloud' && prev === 'cloud') { cloudClient = null; store.set(LS.cloudUser, null); lists.setRemote(null); }
+  if (m !== 'cloud' && prev === 'cloud') { cloudClient = null; store.set(LS.cloudUser, null); store.set(LS.cloudBudget, null); lists.setRemote(null); stopWatching(); }
+  if (m !== 'cloud') delete snap.share;
   if (prev !== m) store.set(LS.queue, null);
   if (!isRemote()) { [LS.cache, LS.synced, LS.queue].forEach((k) => store.set(k, null)); state.synced = null; }
   setSnapshot(snap);
@@ -142,7 +146,7 @@ const pendingCount = () => queue.all().length;
 /** Runs one change against the server and returns a function that applies the server's answer locally. */
 async function runOp(client, op) {
   switch (op.kind) {
-    case 'add': { const saved = await client.add(op.entry, op.tempId); return (s) => { const i = s.transactions.findIndex((t) => t.id === op.tempId); if (i >= 0) s.transactions[i] = saved; }; }
+    case 'add': { const saved = await client.add(op.entry, op.tempId); return (s) => { const i = s.transactions.findIndex((t) => t.id === op.tempId); if (i >= 0) { if (saved) s.transactions[i] = saved; else s.transactions.splice(i, 1); } }; }
     case 'update': { const saved = await client.update(op.tx, op.entry); return (s) => { const i = s.transactions.findIndex((t) => t.id === op.tx.id); if (i >= 0) s.transactions[i] = saved; }; }
     case 'delete': await client.remove(op.tx); return (s) => s.transactions.forEach((t) => { if (t.row > op.tx.row) t.row -= 1; });
     case 'budget': await client.setBudget(op.category, op.value); return null;
@@ -190,13 +194,66 @@ async function refresh({ quiet = false } = {}) {
     store.set(LS.synced, state.synced);
     ok = true;
   } catch (e) {
+    if (e.code === 'nobudget' && isCloud()) { state.syncing = false; lostBudget(); return; }
     if (!quiet || !state.snapshot) toast(e.message, 'bad');
   } finally {
     state.syncing = false;
     render();
   }
   if (ok && isGoogle()) { autoAdd(); wireLists(); offerJoined(); g.rememberAccount().catch(() => {}); }
-  if (ok && isCloud()) { autoAdd(); wireLists(); }
+  if (ok && isCloud()) { store.set(LS.cloudBudget, state.snapshot.share.id); autoAdd(); wireLists(); watchBudget(); }
+}
+
+// ───────────────────────────────────────────── live updates from the other people in a shared budget
+
+let watcher = null, watching = '', changeTimer = null, sending = 0;
+function stopWatching() { watcher?.stop(); watcher = null; watching = ''; clearTimeout(changeTimer); }
+
+/** Listens for changes to the open budget and for invitations, while someone is signed in. */
+function watchBudget() {
+  if (!account.signedIn()) { stopWatching(); return; }
+  const client = isCloud() && canSend() ? api() : new CloudClient(() => state.snapshot);
+  const key = `${account.userId()}|${client.budgetId || ''}`;
+  if (watcher && watching === key) return;
+  stopWatching();
+  watching = key;
+  try { watcher = client.watch({ onChange: () => budgetChanged(), onInvite: () => checkInvites() }); } catch { watching = ''; }
+}
+
+/** Reloads soon, but not while this phone is saving or someone is typing in the page. */
+function budgetChanged(wait = 700) {
+  clearTimeout(changeTimer);
+  changeTimer = setTimeout(() => {
+    if (!isCloud() || document.visibilityState !== 'visible') return; // coming back to the app reloads anyway
+    if (sending || state.syncing || document.activeElement?.closest?.('#view input, #view textarea, #view select')) { budgetChanged(1500); return; }
+    refresh({ quiet: true });
+  }, wait);
+}
+
+// Where live updates can't connect (some networks block them), look once a minute instead.
+setInterval(async () => {
+  if (document.visibilityState !== 'visible' || !navigator.onLine || !account.signedIn() || watcher?.live()) return;
+  checkInvites();
+  if (!isShared() || !canSend() || sending || state.syncing) return;
+  try { if (await api().changed()) budgetChanged(0); } catch {}
+}, 60000);
+
+/** The budget was deleted, or its owner removed this person. */
+async function lostBudget() {
+  toast('You no longer have access to that budget.', 'bad');
+  store.set(LS.queue, null); // what was waiting belongs to that budget
+  await openBudget(null);
+}
+
+/** No budget is left in the account: back to the one kept on this device, or set one up. */
+function backToDevice() {
+  const local = loadLocal();
+  forgetCloudBudget();
+  if (!local) { connectCloud(); return; }
+  useMode('local', local);
+  returnLists();
+  render();
+  watchBudget();
 }
 
 async function mutate(optimistic, op, successMsg) {
@@ -213,6 +270,7 @@ async function mutate(optimistic, op, successMsg) {
     if (canSend()) refresh({ quiet: true });
     return true;
   }
+  sending++;
   try {
     const apply = await runOp(client, op);
     if (apply) { apply(state.snapshot); setSnapshot(state.snapshot, { keepWeek: true }); render(); }
@@ -228,16 +286,16 @@ async function mutate(optimistic, op, successMsg) {
     render();
     toast(e.message, 'bad');
     return false;
-  }
+  } finally { sending--; }
 }
 
-function addEntry(entry, { quiet = false } = {}) {
+function addEntry(entry, { quiet = false, id = null } = {}) {
   const meta = catByName(entry.category) || {};
   // Entries in the Hesab account get their final id right away; Sheets give theirs when the row is written.
   const remote = !!api() && !isCloud();
-  const tempId = isCloud() ? crypto.randomUUID() : remote ? 'pending-' + Date.now() : newId();
+  const tempId = isCloud() ? id || crypto.randomUUID() : remote ? 'pending-' + Date.now() : newId();
   const temp = { row: remote ? -1 : 0, id: tempId, timestamp: new Date().toISOString(), date: entry.date, amount: entry.amount,
-    type: meta.type || 'Expense', expenseType: meta.expenseType || '', category: entry.category, note: entry.note };
+    type: meta.type || 'Expense', expenseType: meta.expenseType || '', category: entry.category, note: entry.note, ...(isCloud() ? { by: account.userId() || '' } : {}) };
   return mutate((s) => s.transactions.push(temp), { kind: 'add', entry, tempId }, quiet ? null : `Saved · ${entry.category} ${money(entry.amount)}`);
 }
 
@@ -276,7 +334,9 @@ function setPlan(category, value) {
   );
 }
 
-const canAutoAdd = () => isLocal() || isCloud() || (isGoogle() && !isViewOnly());
+/** The same on every phone, so two people's phones record a repeating entry only once. */
+const autoId = (category, date) => `auto-${date}-${[...category].reduce((h, ch) => Math.imul(h ^ ch.codePointAt(0), 16777619) >>> 0, 2166136261).toString(36)}`;
+const canAutoAdd = () => isLocal() || (isCloud() && !isViewOnly()) || (isGoogle() && !isViewOnly());
 let autoRunning = false;
 /** Repeating bills and income are recorded by themselves on their dates in the current month.
  *  A date counts as done when the month already has an entry for that category near it (monthly: any entry). */
@@ -313,7 +373,7 @@ async function autoAdd() {
   if (!adds.length) return;
   autoRunning = true;
   try {
-    for (const a of adds) await addEntry({ amount: a.amount, category: a.c.name, date: a.d, note: a.note }, { quiet: true });
+    for (const a of adds) await addEntry({ amount: a.amount, category: a.c.name, date: a.d, note: a.note }, { quiet: true, id: autoId(a.c.name, a.d) });
     const est = adds.filter((a) => a.note === ESTIMATED);
     toast(est.length ? `${est.length} missed ${est.length === 1 ? 'entry was' : 'entries were'} filled in for last month. Please check them.` : `Added: ${[...new Set(adds.map((a) => a.c.name))].join(', ')}`, est.length ? 'bad' : undefined);
   } finally { autoRunning = false; }
@@ -498,74 +558,96 @@ function existingSheetChooser() {
 
 // ───────────────────────────────────────────── sharing a budget
 
-/** Owner side: invite people by email (Google sends the invitation) and see who has access. */
+const sharingApp = {
+  openSheet: (...a) => openSheet(...a), closeSheet: (...a) => closeSheet(...a), toast: (...a) => toast(...a),
+  client: () => (isCloud() && canSend() ? api() : new CloudClient(() => state.snapshot)),
+  budgetId: () => state.snapshot?.share?.id || api()?.budgetId,
+  connect: () => { sessionStorage.setItem(WANT_SHARE, String(Date.now())); connectCloud(); },
+  open: (id) => openBudget(id),
+  accept: (invite) => acceptInvite(invite),
+  decline: async (invite) => { try { await sharingApp.client().answer(invite.id, false); toast('Invitation declined'); } catch (e) { toast(e.message, 'bad'); } },
+  startOwn: () => { if (sentEverything()) { closeSheet(true); const uid = account.userId(), client = new CloudClient(() => state.snapshot); setUpBudget((snap) => { leaveLists(); uploadThenFinish(client, uid, snap, { replace: false }); }); } },
+};
+const WANT_SHARE = 'hesab.wantShare'; // "sign in, then share": survives the trip to a sign-in page
+
 function shareSheet() {
-  const sh = g.chosenSheet();
-  if (!sh) return;
-  let role = 'writer';
-  const roleLabel = { owner: 'Owner', writer: 'Can edit', fileOrganizer: 'Can edit', organizer: 'Can edit', commenter: 'Can view', reader: 'Can view' };
-  openSheet(`
-    <div class="sheet-h"><span style="width:56px"></span><b>Share budget</b><button class="txt-btn" data-close>Done</button></div>
-    <div class="sheet-scroll">
-      <p class="hint">Invite someone with their Google account. Google emails them an invitation; the link in it opens Hesab on their phone and connects them to this budget, including the shopping lists.</p>
-      <div class="card form">
-        <label><span>Email</span><input id="shEmail" type="email" inputmode="email" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="name@gmail.com"></label>
-        <div class="row"><span>Access</span><div class="seg small" id="shRole"><button class="on" data-r="writer">Can edit</button><button data-r="reader">Can view</button></div></div>
-      </div>
-      <button class="primary" id="shSend">Send invitation</button>
-      <h3 class="grp">People with access</h3>
-      <div class="card list" id="shPeople"><p class="empty">Loading…</p></div>
-      <button class="ghost" id="shCopy">${navigator.share ? 'Send join link in a message' : 'Copy join link'}</button>
-      <p class="hint">Invite them by email first; after that the link connects them in one step. Removing someone here takes away their access to the sheet.</p>
-    </div>`, {
-    cls: 'tall',
-    async onMount(wrap) {
-      const people = $('#shPeople', wrap);
-      const load = async () => {
-        try {
-          const list = await g.listPeople(sh.id);
-          people.innerHTML = list.map((p) => `<div class="row person">
-              <span class="p-ic">${esc((p.name || p.email || '?').slice(0, 1).toUpperCase())}</span>
-              <span class="p-t"><b>${esc(p.name || p.email)}</b>${p.name && p.email ? `<small>${esc(p.email)}</small>` : ''}</span>
-              <small class="muted">${roleLabel[p.role] || p.role}</small>
-              ${p.role === 'owner' ? '' : `<button class="l-x" data-rm="${esc(p.id)}" data-who="${esc(p.name || p.email)}" aria-label="Remove ${esc(p.name || p.email)}">${icon('close', 16, 2.2)}</button>`}
-            </div>`).join('') || '<p class="empty">Only you.</p>';
-          people.querySelectorAll('[data-rm]').forEach((b) => b.addEventListener('click', async () => {
-            if (!confirm(`Remove ${b.dataset.who}? They won't be able to open this budget anymore.`)) return;
-            try { await g.removePerson(sh.id, b.dataset.rm); toast('Removed'); load(); } catch (e) { toast(e.message, 'bad'); }
-          }));
-        } catch (e) { people.innerHTML = `<p class="empty">${esc(e.message)}</p>`; }
-      };
-      load();
-      $('#shRole', wrap).addEventListener('click', (ev) => {
-        const b = ev.target.closest('[data-r]'); if (!b) return;
-        role = b.dataset.r;
-        wrap.querySelectorAll('#shRole button').forEach((x) => x.classList.toggle('on', x === b));
-      });
-      $('#shSend', wrap).addEventListener('click', async (ev) => {
-        const email = $('#shEmail', wrap).value.trim();
-        if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { toast('Enter their email address.', 'bad'); return; }
-        const btn = ev.currentTarget; btn.disabled = true;
-        try {
-          const link = g.joinLink(sh.id, role);
-          await g.invitePerson(sh.id, { email, role, message: `You're invited to a shared budget in Hesab${role === 'reader' ? ' (view only)' : ''}.\n\nOn your phone, open this link and sign in with this Google account to join:\n${link}` });
-          toast(`Invitation sent to ${email}`);
-          $('#shEmail', wrap).value = '';
-          load();
-        } catch (e) { toast(e.message, 'bad'); }
-        finally { btn.disabled = false; }
-      });
-      $('#shCopy', wrap).addEventListener('click', async () => {
-        const link = g.joinLink(sh.id, role);
-        if (navigator.share) {
-          try { await navigator.share({ title: 'Hesab', text: 'Join our budget in Hesab', url: link }); return; }
-          catch (e) { if (e.name === 'AbortError') return; }
-        }
-        try { await navigator.clipboard.writeText(link); toast('Join link copied'); } catch { prompt('Copy this link:', link); }
-      });
-    },
+  if (isDemo()) { toast('Start your own budget first, then share it.', 'bad'); return; }
+  if (isCloud() && !canSend()) { accountUI.openAuth('signin'); return; }
+  sharing.sharingSheet(sharingApp, { connected: isCloud() });
+}
+
+/** Changes that haven't reached the account belong to the open budget, so it can't be left yet. */
+function sentEverything() {
+  if (!isCloud() || !pendingCount()) return true;
+  toast('Some changes are still waiting to sync. Try again when you are online.', 'bad');
+  refresh({ quiet: true });
+  return false;
+}
+
+// Shopping lists belong to a budget. Lists that were only on this device are put aside while someone
+// else's budget is open, so they don't end up in it, and come back with the person's own budget.
+const KEPT_LISTS = 'hesab.lists.kept';
+function leaveLists() {
+  if (!isCloud() && lists.exportData().length) store.set(KEPT_LISTS, JSON.stringify(lists.exportData()));
+  lists.forget();
+}
+function returnLists() {
+  try { lists.importData(JSON.parse(store.get(KEPT_LISTS))); } catch {}
+  store.set(KEPT_LISTS, null);
+}
+
+/** Opens another budget of this account (null: the person's own, or whichever is left). */
+async function openBudget(id) {
+  if (!sentEverything()) return;
+  const uid = account.userId(), client = new CloudClient(() => state.snapshot, id);
+  if (!id) {
+    let all;
+    try { all = await client.list(); } catch (e) { toast(e.message, 'bad'); return; }
+    client.budgetId = (all.find((b) => b.mine) || all[0])?.id || null;
+    if (!client.budgetId) { backToDevice(); return; }
+  }
+  await finishCloud(client, uid, { switching: true });
+}
+
+async function acceptInvite(invite) {
+  if (!sentEverything()) return;
+  if (isGoogle() && pendingCount() && !confirm(`${pendingCount()} change(s) haven't reached your Google Sheet yet and will be lost. Continue?`)) return;
+  const uid = account.userId(), client = new CloudClient(() => state.snapshot);
+  busySheet('Joining…');
+  try { client.budgetId = await client.answer(invite.id, true); } catch (e) { closeSheet(); toast(e.message, 'bad'); return; }
+  await finishCloud(client, uid, { switching: true });
+}
+
+/** Shows an invitation as soon as there is one; each is shown by itself only once. */
+const INVITES_SEEN = 'hesab.invitesSeen';
+let inviteCount = 0;
+async function checkInvites({ asked = false } = {}) {
+  if (!account.signedIn()) return false;
+  let list;
+  try { list = await sharingApp.client().invites(); } catch (e) { if (asked) toast(e.message, 'bad'); return false; }
+  if (inviteCount !== list.length) { inviteCount = list.length; if (state.tab === 'settings' && mode() && !document.activeElement?.closest?.('#view input')) render(); }
+  const seen = (() => { try { return JSON.parse(store.get(INVITES_SEEN)) || []; } catch { return []; } })();
+  const next = asked ? list[0] : list.find((i) => !seen.includes(i.id));
+  // Nothing else that is open is interrupted, except the screen that is waiting for exactly this.
+  if (!next || (!asked && document.querySelector('.sheet-wrap, .setup') && !document.querySelector('.sheet-wrap #joGo'))) return false;
+  store.set(INVITES_SEEN, JSON.stringify([...seen.filter((x) => x !== next.id), next.id].slice(-30)));
+  sharing.invitationSheet(sharingApp, next, { note: inviteNote() });
+  return true;
+}
+const inviteNote = () => (isLocal() && state.snapshot?.transactions.length ? 'The budget on this device stays saved here.' : isCloud() && state.snapshot?.share?.mine ? 'Your own budget stays in your account; you can switch any time.' : '');
+
+/** "Join a budget someone shared with me". */
+async function joinShared() {
+  if (account.signedIn() && await checkInvites({ asked: true })) return;
+  if (!account.configured()) { joinPaste(); return; }
+  sharing.joinSheet(sharingApp, {
+    signIn: () => { sessionStorage.setItem(WANT_JOIN, String(Date.now())); accountUI.openAuth('signin'); },
+    check: async () => { if (!(await checkInvites({ asked: true }))) toast('Nothing yet. It appears here as soon as they invite you.', 'bad'); },
+    oldLink: () => joinPaste(),
   });
 }
+const WANT_JOIN = 'hesab.wantJoin';
+const askedRecently = (key) => Date.now() - Number(sessionStorage.getItem(key) || 0) < 30 * 60000;
 
 /** Invitee side: a ?join= link was opened. */
 const JOIN_KEY = 'hesab.join';
@@ -639,7 +721,7 @@ function joinPaste() {
     <div class="share-row"><input class="share-url" id="jLink" type="url" inputmode="url" placeholder="https://…?join=…" aria-label="Invitation link"><button class="primary small" id="jPaste">Join</button></div>
     <p class="hint">Your entries on this phone stay here; the app switches to the shared budget.</p>`, {
     onMount(wrap) {
-      wrap.querySelector('[data-back]').addEventListener('click', () => { if (mode()) settingsSheet(); else closeSheet(); });
+      wrap.querySelector('[data-back]').addEventListener('click', () => joinShared());
       const use = (raw) => {
         const inv = g.parseInvite(raw);
         if (!inv) { toast('That isn\'t an invitation link. Copy the link you were sent and try again.', 'bad'); return; }
@@ -770,9 +852,10 @@ const catIcon = (name, size = 38) => {
 
 function txRow(t, { date = false } = {}) {
   const sub = date ? `${esc(t.category)} · ${shortDate(t.date)}` : esc(t.category);
+  const by = isShared() && t.by && t.by !== account.userId() ? state.snapshot.share.people.find((p) => p.id === t.by)?.name : '';
   return `<button class="tx" data-act="edit" data-id="${esc(t.id)}">
     ${catIcon(t.category)}
-    <span class="tx-main"><span class="tx-t">${esc(isEstimated(t) ? t.category : t.note || t.category)}</span><span class="tx-s">${isEstimated(t) ? `<span class="warnTxt">${icon('alert', 12, 2.4)} Filled in for you · tap to check</span>` : sub}${t.row < 0 ? ' · saving…' : ''}</span></span>
+    <span class="tx-main"><span class="tx-t">${esc(isEstimated(t) ? t.category : t.note || t.category)}</span><span class="tx-s">${isEstimated(t) ? `<span class="warnTxt">${icon('alert', 12, 2.4)} Filled in for you · tap to check</span>` : sub}${by ? ` · ${esc(by)}` : ''}${t.row < 0 ? ' · saving…' : ''}</span></span>
     <span class="tx-a ${isIncome(t) ? 'inc' : ''}">${isIncome(t) ? money(t.amount, { sign: true }) : money(t.amount)}</span>
   </button>`;
 }
@@ -1667,10 +1750,13 @@ function settingsSheet({ showConnect = false, asPage = state.tab === 'settings',
   const activePage = showConnect ? 'data' : page;
   const settingsRow = (id, title, detail, ic) => `<button type="button" class="settings-navrow" data-act="settingsPage" data-page="${id}">
     <span class="settings-nav-icon">${icon(ic, 20)}</span><span class="settings-nav-copy"><b>${title}</b><small>${detail}</small></span>${icon('right', 17)}</button>`;
+  const share = isCloud() ? state.snapshot?.share : null;
+  const shareDetail = inviteCount ? 'You have an invitation' : share && !share.mine ? `Using ${esc(share.owner || 'someone')}’s budget` : isShared() ? `Shared with ${esc(share.people.filter((p) => p.id !== account.userId()).map((p) => p.name).join(', '))}` : 'Use one budget with someone else';
   const dataWhere = isLocal() ? 'On this device · Private' : isCloud() ? 'Saved in your Hesab account' : isGoogle() ? 'Synced with Google Sheets' : isDemo() ? 'Sample budget' : 'Connected budget';
   const homePage = `
     ${accountUI.card() || `<div class="card settings-account"><span class="settings-account-mark">${icon('gear', 22)}</span><span><b>Hesab budget</b><small>${dataWhere}</small></span></div>`}
-    <h3 class="grp">Budget</h3><div class="card settings-navlist">${settingsRow('budget', 'Budget setup', 'Spending, bills, investments and income', 'list')}</div>
+    <h3 class="grp">Budget</h3><div class="card settings-navlist">${settingsRow('budget', 'Budget setup', 'Spending, bills, investments and income', 'list')}${isDemo() || !account.configured() ? '' : `<button type="button" class="settings-navrow" data-act="sharing">
+    <span class="settings-nav-icon">${icon('user', 20)}</span><span class="settings-nav-copy"><b>Sharing</b><small>${shareDetail}</small></span>${icon('right', 17)}</button>`}</div>
     <h3 class="grp">Data</h3><div class="card settings-navlist">${settingsRow('data', 'Data & sync', 'Choose where your budget is saved', 'sync')}${settingsRow('backup', 'Backup & import', 'Move or export your budget', 'shield')}</div>
     <h3 class="grp">Preferences</h3><div class="card settings-navlist">${settingsRow('privacy', 'Updates & privacy', 'Email updates and anonymous usage stats', 'shield')}${settingsRow('about', 'Install & about', 'Install help, app information and version', 'sparkle')}</div>
     ${isDemo() ? '' : `<h3 class="grp">Danger zone</h3><div class="card settings-navlist danger-nav">${settingsRow('data', isCloud() ? 'Change data source' : isRemote() ? 'Disconnect or change data source' : 'Erase local budget', isCloud() ? 'Keep your budget on this device only' : isRemote() ? 'Manage your connected sheet' : 'Remove data from this device', 'close')}</div>`}`;
@@ -1690,12 +1776,12 @@ function settingsSheet({ showConnect = false, asPage = state.tab === 'settings',
       <div class="row"><span>Sheet</span><b class="ellip">${esc(state.snapshot?.sheet?.title || gSheet?.name || '-')}</b></div>
       <div class="row"><span>Status</span><b class="${g.hasToken() ? 'pos' : 'neg'}">${g.hasToken() ? (pendingCount() ? `${pendingCount()} waiting to sync` : 'Signed in') : 'Signed out'}</b></div>
       ${g.hasToken() ? '<button class="row act" data-g="sync">' + icon('sync', 18) + '<span>Sync now</span></button>' : '<button class="row act" data-g="signin">' + icon('sync', 18) + '<span>Sign in with Google</span></button>'}
-      ${isViewOnly() ? '<div class="row"><span>Access</span><b>View only</b></div>' : g.hasToken() ? `<button class="row act" data-g="share">${icon('user', 18)}<span>Share this budget</span></button>` : ''}
+      ${isViewOnly() ? '<div class="row"><span>Access</span><b>View only</b></div>' : account.configured() ? `<button class="row act" data-g="share">${icon('user', 18)}<span>Share this budget</span></button>` : ''}
       <button class="row act" data-g="change">${icon('list', 18)}<span>Use a different sheet</span></button>
       ${state.snapshot?.sheet?.id ? `<a class="row act" href="https://docs.google.com/spreadsheets/d/${esc(state.snapshot.sheet.id)}/edit" target="_blank" rel="noopener">${icon('note', 18)}<span>Open in Google Sheets</span></a>` : ''}
       <button class="txt-btn bad center" id="disconnect">Disconnect Google Sheet</button>
     </div>` : isRemote() && !isCloud() ? '<button class="txt-btn bad center" id="disconnect">Disconnect data source</button>' : ''}
-    ${isViewOnly() || isDemo() ? '' : '<button class="txt-btn small center" id="joinOther">' + icon('user', 16) + ' Join a budget someone shared with me</button>'}
+    ${(isGoogle() && isViewOnly()) || isDemo() ? '' : '<button class="txt-btn small center" id="joinOther">' + icon('user', 16) + ' Join a budget someone shared with me</button>'}
     ${m === 'sheet' || showConnect ? '' : '<button class="txt-btn small center" id="showScript">Advanced: connect with an Apps Script link</button>'}
     <div id="sheetForm" ${m === 'sheet' || showConnect ? '' : 'hidden'}><div class="card form">
       <label><span>Script URL</span><input id="sUrl" type="url" inputmode="url" placeholder="https://script.google.com/macros/s/./exec" value="${esc(store.get(LS.url) || '')}" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
@@ -1740,6 +1826,7 @@ function settingsSheet({ showConnect = false, asPage = state.tab === 'settings',
           const n = state.snapshot.transactions.length;
           if (!confirm(isCloud() ? `Keep your ${n} entries, categories and budget on this device only and stop syncing? They stay in your Hesab account too.` : `Copy your ${n} entries, categories and budget from the sheet to this device and stop syncing? Your sheet is not changed.`)) return;
           const copy = structuredClone(state.snapshot);
+          delete copy.share;
           copy.transactions.forEach((t) => { t.row = 0; t.id = newId(); });
           closeSheet(); useMode('local', copy); toast(`Copied ${n} entries to this device`);
           return;
@@ -1749,7 +1836,7 @@ function settingsSheet({ showConnect = false, asPage = state.tab === 'settings',
 
       wrap.querySelectorAll('[data-cloud="sync"]').forEach((b) => b.addEventListener('click', () => refresh()));
       $('#showScript', wrap)?.addEventListener('click', (ev) => { ev.currentTarget.hidden = true; $('#sheetForm', wrap).hidden = false; $('#sUrl', wrap).focus(); });
-      $('#joinOther', wrap)?.addEventListener('click', () => joinPaste());
+      $('#joinOther', wrap)?.addEventListener('click', () => joinShared());
       wrap.querySelectorAll('[data-g]').forEach((b) => b.addEventListener('click', () => {
         const act = b.dataset.g;
         if (act === 'sync') { closeSheet(); refresh(); }
@@ -2047,7 +2134,8 @@ document.addEventListener('click', (ev) => {
     case 'sample': useMode('demo', demoSnapshot()); break;
     case 'connectSheet': setSnapshot(starterSnapshot()); state.tab = 'settings'; state.settingsPage = 'data'; render(); settingsSheet({ showConnect: true, asPage: true }); window.scrollTo({ top: 0 }); break;
     case 'connectGoogle': if (!state.engine) setSnapshot(starterSnapshot()); googleSheetChooser(); break;
-    case 'joinBudget': joinPaste(); break;
+    case 'joinBudget': joinShared(); break;
+    case 'sharing': shareSheet(); break;
     case 'gsignin': g.signIn({ after: 'sync' }); break;
     case 'sync': refresh(); break;
     case 'prevWeek': state.week = Math.max(1, state.week - 1); render(); break;
@@ -2114,6 +2202,7 @@ document.addEventListener('visibilitychange', () => {
   // Back from confirming a shared sheet in the browser.
   if (confirmedOutside && pendingJoin()?.id === confirmedOutside && g.hasToken()) { finishJoin(); return; }
   refresh({ quiet: true });
+  checkInvites();
 });
 
 // ───────────────────────────────────────────── account
@@ -2125,6 +2214,7 @@ function startAccounts() {
     if (!['INITIAL_SESSION', 'SIGNED_IN', 'SIGNED_OUT', 'USER_UPDATED', 'PROFILE'].includes(event)) return;
     if (event === 'SIGNED_OUT' && state.settingsPage === 'account') state.settingsPage = 'home';
     if (event === 'SIGNED_IN') setTimeout(afterSignIn, 0);
+    if (event === 'SIGNED_OUT') { stopWatching(); inviteCount = 0; }
     // Re-draw, unless someone is typing.
     if (mode() && !document.activeElement?.closest('#view input')) render();
   });
@@ -2132,6 +2222,7 @@ function startAccounts() {
   account.init().then((linkError) => {
     if (linkError) toast(linkError, 'bad');
     accountUI.afterRedirect();
+    if (account.signedIn()) { watchBudget(); checkInvites(); }
     if (isCloud()) refresh({ quiet: true });
     // Reloaded in the middle of setting up a new account: carry on where they were.
     else if (!mode() && account.signedIn() && loadDraft() && !sessionStorage.getItem(WANT_CLOUD)) connectCloud();
@@ -2142,9 +2233,17 @@ function startAccounts() {
 
 const WANT_CLOUD = 'hesab.wantCloud'; // "sign in, then use the account": survives the trip to Google's sign-in page
 
-function afterSignIn() {
+async function afterSignIn() {
+  watchBudget();
+  // Signed in to join someone's budget: that comes before setting up or moving a budget.
+  if (askedRecently(WANT_JOIN)) {
+    sessionStorage.removeItem(WANT_JOIN);
+    if (!(await checkInvites({ asked: true }))) joinShared();
+    return;
+  }
+  if (isLocal() && !askedRecently(WANT_CLOUD) && await checkInvites()) return;
   // Asked for in the last half hour (an abandoned sign-in sheet doesn't count later).
-  if (Date.now() - Number(sessionStorage.getItem(WANT_CLOUD) || 0) < 30 * 60000) { connectCloud(); return; }
+  if (askedRecently(WANT_CLOUD)) { connectCloud(); return; }
   if (isLocal() && state.snapshot) { offerCloud(); return; }
   if (!isCloud()) return;
   // Someone else signed in on this device: their budget replaces the one shown.
@@ -2176,7 +2275,7 @@ function busySheet(text) {
 }
 
 /** Uses the Hesab account as the data source: uploads this device's budget, or downloads the account's. */
-async function connectCloud() {
+async function connectCloud({ skipInvites = false } = {}) {
   if (!account.configured()) return;
   if (!account.signedIn()) {
     sessionStorage.setItem(WANT_CLOUD, String(Date.now()));
@@ -2192,10 +2291,19 @@ async function connectCloud() {
   if (isGoogle() && pendingCount() && !confirm(`${pendingCount()} change(s) haven't reached your Google Sheet yet. They are included in the budget you move to your account, but not in the sheet. Continue?`)) return;
 
   busySheet('Checking your Hesab account…');
-  let existing;
-  try { existing = await client.fetchBudget(); } catch (err) { closeSheet(); toast(err.message, 'bad'); return; }
+  let budgets, invites;
+  try { [budgets, invites] = await Promise.all([client.list(), client.invites()]); } catch (err) { closeSheet(); toast(err.message, 'bad'); return; }
+  // Someone invited this person: ask that first, before they set up a budget they may not need.
+  if (invites.length && !skipInvites && !askedRecently(WANT_SHARE)) {
+    sharing.invitationSheet(sharingApp, invites[0], { note: inviteNote(), later: () => connectCloud({ skipInvites: true }) });
+    return;
+  }
+  const own = budgets.find((b) => b.mine);
+  // Sharing starts from the person's own budget.
+  const existing = (askedRecently(WANT_SHARE) && own) || budgets.find((b) => b.active) || own || (here ? null : budgets[0]);
 
-  if (existing && hereCount && !isCloud()) {
+  if (own && hereCount && !isCloud()) {
+    client.budgetId = own.id;
     let theirs = 0;
     try { theirs = await client.count(); } catch {}
     openSheet(`
@@ -2216,7 +2324,7 @@ async function connectCloud() {
     } });
     return;
   }
-  if (existing) { finishCloud(client, uid); return; }
+  if (existing && !(hereCount && !own)) { client.budgetId = existing.id; finishCloud(client, uid); return; }
   if (here) { uploadThenFinish(client, uid, here, { replace: false }); return; }
   closeSheet(true);
   setUpBudget((snap) => uploadThenFinish(client, uid, snap, { replace: false }));
@@ -2231,12 +2339,17 @@ async function uploadThenFinish(client, uid, snap, { replace }) {
   finishCloud(client, uid);
 }
 
-async function finishCloud(client, uid) {
-  busySheet('Loading your budget…');
+/** switching: another budget was open, or someone else's is opened: its shopping lists replace the ones here. */
+async function finishCloud(client, uid, { switching = false } = {}) {
+  busySheet('Loading the budget…');
   let snap;
-  try { snap = await client.bootstrap(); } catch (err) { closeSheet(); toast(err.message, 'bad'); return; }
+  try { snap = await client.bootstrap(); } catch (err) { closeSheet(); toast(err.message, 'bad'); return false; }
   closeSheet(true);
+  if (switching || !snap.share.mine) leaveLists();
+  if (snap.share.mine) returnLists();
   store.set(LS.cloudUser, uid);
+  store.set(LS.cloudBudget, snap.share.id);
+  store.set(LS.queue, null);
   cloudClient = null;
   if (state.tab === 'settings') state.settingsPage = 'home';
   useMode('cloud', snap);
@@ -2244,12 +2357,17 @@ async function finishCloud(client, uid) {
   wireLists();
   autoAdd();
   render();
-  toast('Your budget is saved in your Hesab account');
+  watchBudget();
+  client.remember().catch(() => {});
+  toast(snap.share.mine ? (switching ? 'You’re in your own budget' : 'Your budget is saved in your Hesab account') : `You’re in ${snap.share.owner || 'the shared'}’s budget`);
+  if (askedRecently(WANT_SHARE)) { sessionStorage.removeItem(WANT_SHARE); if (snap.share.mine) setTimeout(shareSheet, 500); }
+  return true;
 }
 
 /** Removes the account's budget from this device (it stays in the account). */
 function forgetCloudBudget() {
-  [LS.cloudUser, LS.cache, LS.synced, LS.queue, LS.mode].forEach((k) => store.set(k, null));
+  stopWatching();
+  [LS.cloudUser, LS.cloudBudget, LS.cache, LS.synced, LS.queue, LS.mode].forEach((k) => store.set(k, null));
   cloudClient = null;
   lists.forget();
   state.snapshot = null; state.engine = null; state.synced = null;
@@ -2267,6 +2385,9 @@ function beforeSignOut({ everywhere = false } = {}) {
 }
 function afterSignOut() { if (isCloud()) forgetCloudBudget(); }
 function deleteNote() {
+  const share = state.snapshot?.share;
+  if (isCloud() && share && !share.mine) return `You leave ${share.owner || 'the shared'}’s budget; the entries you added stay in it. A budget of your own in this account is deleted, also for anyone you share it with.`;
+  if (isShared()) return `This also deletes the budget you share, for everyone in it (${state.snapshot.transactions.length} entries). Save a backup first if any of you might need it.`;
   return isCloud()
     ? `This also deletes the budget saved in your account (${state.snapshot?.transactions.length || 0} entries) from this device and from Hesab's servers. Save a backup first if you might need it.`
     : '';
