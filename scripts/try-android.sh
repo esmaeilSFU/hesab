@@ -17,6 +17,10 @@ adb shell uiautomator dump /sdcard/ui.xml > /dev/null
 adb pull /sdcard/ui.xml shots/ui.xml
 grep -q "Start my budget" shots/ui.xml || { echo "The start screen is missing"; adb logcat -d | grep -i -E 'capacitor|chromium|AndroidRuntime' | tail -80; exit 1; }
 
+# The button can be below the edge of a small screen: scroll down and read the page again.
+adb shell input swipe 160 450 160 100 300; sleep 2
+adb shell uiautomator dump /sdcard/ui.xml > /dev/null
+adb pull /sdcard/ui.xml shots/ui.xml
 # Open "More options", then Back must close it and stay in the app; Back again leaves the app.
 read -r x y < <(grep -oE 'text="More options"[^>]*bounds="[^"]*"' shots/ui.xml | head -1 | grep -oE '[0-9]+' | tail -4 | tr '\n' ' ' | awk '{print int(($1+$3)/2), int(($2+$4)/2)}')
 adb shell input tap "$x" "$y"; sleep 3
