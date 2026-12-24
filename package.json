@@ -1,6 +1,6 @@
 {
   "name": "hesab",
-  "version": "1.17.0",
+  "version": "1.17.1",
   "private": true,
   "description": "A weekly budget web app that works offline and can sync with your own Google Sheet.",
   "type": "module",

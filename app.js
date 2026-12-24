@@ -1152,10 +1152,6 @@ function insightsMonth() {
       ${paceSelectionPanel(mo.first, mo.last)}
     </div>
   </section>
-  <section class="card">
-    <div class="card-h"><h2>Day by day</h2><span class="legend"><i style="background:var(--spend)"></i>Spending <i class="lg-dash"></i>Daily budget</span></div>
-    ${chart.dayBars(mo.daily, available / mo.days, mo.first)}
-  </section>
   ${guideCard(monthGuide(mo, lines, { target, elapsed, daysLeft, forecast, today }), elapsed && elapsed < mo.days ? `Day ${elapsed} of ${mo.days}` : '')}
   <section class="card list">
     <div class="card-h"><h2>Over / under target</h2><span class="muted">${over.length ? `${over.length} over` : 'All on track'}</span></div>
@@ -2046,6 +2042,22 @@ function startFresh() {
   });
 }
 
+/** Ways to start that few people need, kept off the first screen. */
+function welcomeMoreSheet() {
+  const row = (ic, title, sub) => `<span class="settings-nav-icon">${icon(ic, 20)}</span><span class="settings-nav-copy"><b>${title}</b><small>${sub}</small></span>${icon('right', 17)}`;
+  openSheet(`
+    <div class="sheet-h"><span style="width:56px"></span><b>More options</b><button type="button" class="txt-btn" data-close>Cancel</button></div>
+    <div class="card list">
+      <button type="button" class="settings-navrow" data-more="sample">${row('eye', 'Try it with sample data', 'Look around first; nothing is saved')}</button>
+      <label class="settings-navrow restore">${row('shield', 'Restore from a backup', 'Open a backup file you saved from Hesab')}<input type="file" id="welcomeRestore" accept=".json,application/json" hidden></label>
+      <button type="button" class="settings-navrow" data-more="google">${row('sync', 'Use a Google Sheet', 'Keep your budget in your own Google Drive')}</button>
+    </div>`, { onMount: (wrap) => wrap.querySelectorAll('[data-more]').forEach((b) => b.addEventListener('click', () => {
+    if (b.dataset.more === 'sample') { closeSheet(true); useMode('demo', demoSnapshot()); return; }
+    if (!state.engine) setSnapshot(starterSnapshot());
+    googleSheetChooser();
+  })) });
+}
+
 function welcomeView() {
   return `<section class="welcome">
     <div class="w-logo"><img src="hesab-icon.svg" alt="Hesab logo" width="88" height="88"></div>
@@ -2058,11 +2070,9 @@ function welcomeView() {
     </ul>
     <div class="w-actions">
       <button class="primary" data-act="start">Start my budget</button>
-      <button class="ghost g-btn" data-act="connectGoogle"><svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34.1 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="m6.3 14.7 6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34.1 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-7.9l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>Sync with Google Sheets</button>
-      <button class="txt-btn center" data-act="joinBudget">Join a budget someone shared with me</button>
-      ${account.configured() ? '<button class="ghost" data-act="welcomeSignIn">I have an account · Sign in</button>' : ''}
-      <label class="txt-btn center restore">Restore from a backup<input type="file" id="welcomeRestore" accept=".json,application/json" hidden></label>
-      <button class="txt-btn center" data-act="sample">Explore with sample data</button>
+      ${account.configured() ? `<button class="ghost" data-act="welcomeSignIn">Sign in</button>
+      <p class="hint center">Did someone share a budget with you? Sign in and it’s there.</p>` : ''}
+      <button class="txt-btn center" data-act="welcomeMore">More options</button>
     </div>
     ${!install.isMobile ? `<div class="w-qr">${install.qrSVG(install.appURL(), 112)}<p><b>Using a computer?</b><small>Scan to open Hesab on your phone and add it to the Home Screen.</small></p></div>`
       : !install.isStandalone() ? `<button class="w-install" data-act="installGuide">${icon('phone', 18)}<span>How to install on this phone</span>${icon('right', 14)}</button>` : ''}
@@ -2118,23 +2128,21 @@ document.addEventListener('click', (ev) => {
     return;
   }
   const act = t.dataset.act, e = state.engine;
-  if (!e && !['start', 'sample', 'connectSheet', 'connectGoogle', 'installGuide', 'shareLink', 'welcomeSignIn', 'accountSignIn', 'joinBudget'].includes(act)) return;
+  if (!e && !['start', 'connectSheet', 'installGuide', 'shareLink', 'welcomeSignIn', 'welcomeMore', 'accountSignIn'].includes(act)) return;
   switch (act) {
     case 'settings': state.tab = 'settings'; state.settingsPage = 'home'; render(); window.scrollTo({ top: 0 }); break;
     case 'settingsPage': state.settingsPage = t.dataset.page; render(); window.scrollTo({ top: 0 }); break;
     case 'settingsBack': state.settingsPage = 'home'; render(); window.scrollTo({ top: 0 }); break;
     case 'accountSignIn': accountUI.openAuth('signin'); break;
     case 'welcomeSignIn': connectCloud(); break;
+    case 'welcomeMore': welcomeMoreSheet(); break;
     case 'welcome': store.set(LS.mode, null); state.snapshot = null; state.engine = null; render(); window.scrollTo({ top: 0 }); break;
     case 'start': startFresh(); break;
     case 'installGuide': installSheet(); break;
     case 'installNow': install.promptInstall().then((ok) => { if (ok) toast('Hesab is installed'); renderInstallBanner(); }); break;
     case 'dismissInstall': install.dismissBanner(); renderInstallBanner(); break;
     case 'shareLink': install.shareLink().then((r) => r === 'copied' && toast('Link copied')); break;
-    case 'sample': useMode('demo', demoSnapshot()); break;
     case 'connectSheet': setSnapshot(starterSnapshot()); state.tab = 'settings'; state.settingsPage = 'data'; render(); settingsSheet({ showConnect: true, asPage: true }); window.scrollTo({ top: 0 }); break;
-    case 'connectGoogle': if (!state.engine) setSnapshot(starterSnapshot()); googleSheetChooser(); break;
-    case 'joinBudget': joinShared(); break;
     case 'sharing': shareSheet(); break;
     case 'gsignin': g.signIn({ after: 'sync' }); break;
     case 'sync': refresh(); break;
@@ -2194,7 +2202,7 @@ lists.init(() => render());
 document.addEventListener('change', async (ev) => {
   if (ev.target.id !== 'welcomeRestore') return;
   const file = ev.target.files?.[0]; if (!file) return;
-  try { const text = await file.text(); const snap = fromBackup(text); try { lists.importData(JSON.parse(text).data?.lists); } catch {} useMode('local', snap); toast(`Welcome back · ${snap.transactions.length} entries restored`); }
+  try { const text = await file.text(); const snap = fromBackup(text); try { lists.importData(JSON.parse(text).data?.lists); } catch {} closeSheet(true); useMode('local', snap); toast(`Welcome back · ${snap.transactions.length} entries restored`); }
   catch (err) { toast(err.message, 'bad'); }
 });
 document.addEventListener('visibilitychange', () => {

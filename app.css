@@ -417,7 +417,7 @@ body.onboarding .tabbar, body.onboarding .fab { display: none; }
 .ghost { width: 100%; height: 50px; border-radius: 14px; background: var(--card); border: 1px solid var(--border); color: var(--brand-text); font-size: 17px; font-weight: 600; display: flex; align-items: center; justify-content: center; gap: 6px; margin-top: 10px; }
 .w-actions .ghost { margin-top: 0; }
 .w-actions .txt-btn { margin-top: 4px; }
-.restore { cursor: pointer; display: block; width: 100%; }
+.restore { cursor: pointer; }
 .hint b { color: var(--text); font-weight: 600; }
 
 /* settings extras */
@@ -913,3 +913,4 @@ main#view[data-tab="insights"] { gap: 10px; }
 .sh-done p { margin: 0; line-height: 1.45; }
 .sh-done .txt-btn { padding-left: 0; }
 #shForm .primary { margin-top: 12px; }
+.w-actions .hint { margin: 0; }
