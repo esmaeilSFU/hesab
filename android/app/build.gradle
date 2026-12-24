@@ -7,14 +7,18 @@ def junitVersion = rootProject.ext.junitVersion
 def androidxJunitVersion = rootProject.ext.androidxJunitVersion
 def androidxEspressoCoreVersion = rootProject.ext.androidxEspressoCoreVersion
 
+// One version for the website and the apps. 1.18.0 becomes 11800; Google Play wants a higher number each time.
+def appVersion = new groovy.json.JsonSlurper().parse(file('../../package.json')).version
+def versionParts = appVersion.tokenize('.')*.toInteger()
+
 android {
     namespace = "io.github.esmaeilsfu.hesab"
     compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {
         applicationId "io.github.esmaeilsfu.hesab"
         minSdkVersion rootProject.ext.minSdkVersion
-        versionCode 1
-        versionName "1.0"
+        versionCode versionParts[0] * 10000 + versionParts[1] * 100 + versionParts[2]
+        versionName appVersion
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -35,8 +39,23 @@ android {
             }
         }
     }
+    // Google Play builds are signed with the upload key, which is never in this repository.
+    def uploadKeystore = System.getenv('HESAB_UPLOAD_KEYSTORE')
+    if (uploadKeystore) {
+        signingConfigs {
+            upload {
+                storeFile file(uploadKeystore)
+                storeType 'pkcs12'
+                storePassword System.getenv('HESAB_UPLOAD_PASSWORD')
+                keyAlias 'hesab-upload'
+                keyPassword System.getenv('HESAB_UPLOAD_PASSWORD')
+            }
+        }
+    }
     buildTypes {
         release {
+            // Without the upload key (a check on GitHub) the build gets the test signature; Play refuses that one.
+            signingConfig uploadKeystore ? signingConfigs.upload : signingConfigs.debug
             minifyEnabled true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }

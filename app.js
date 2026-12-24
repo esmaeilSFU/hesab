@@ -2197,6 +2197,22 @@ document.addEventListener('input', (ev) => {
   $('#actCount').textContent = countLabel(items.length);
 });
 
+/** Android's Back button (MainActivity calls it): closes the top thing. False: nothing to close, leave the app. */
+window.hesabBack = () => {
+  const wrap = $('.sheet-wrap');
+  if (wrap) { if (!wrap.querySelector('.busy-panel')) closeSheet(); return true; }
+  const setupBack = $('.setup .su-back');
+  if (setupBack) { setupBack.click(); return true; }
+  if (!mode()) return false;
+  const listBack = state.tab === 'lists' && $('#view [data-l="back"]');
+  if (listBack) { listBack.click(); return true; } // also tidies up empty items
+  if (state.tab === 'settings' && state.settingsPage !== 'home') state.settingsPage = 'home';
+  else if (state.tab !== 'insights') state.tab = 'insights';
+  else return false;
+  render(); window.scrollTo({ top: 0 });
+  return true;
+};
+
 $('#fab').addEventListener('click', () => entrySheet());
 lists.init(() => render());
 document.addEventListener('change', async (ev) => {
