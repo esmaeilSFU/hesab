@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Opens the release build on a virtual phone, takes pictures and presses Back. Used by .github/workflows/play.yml.
 set -euo pipefail
-app=io.github.esmaeilsfu.hesab
+app=ca.paragenic.hesab
 mkdir -p shots
 front() { adb shell dumpsys activity activities | grep -E 'ResumedActivity' | grep -q "$app"; }
 

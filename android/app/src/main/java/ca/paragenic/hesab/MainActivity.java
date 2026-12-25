@@ -1,4 +1,4 @@
-package io.github.esmaeilsfu.hesab;
+package ca.paragenic.hesab;
 
 import android.os.Bundle;
 import androidx.activity.EdgeToEdge;
