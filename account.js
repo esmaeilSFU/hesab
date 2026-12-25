@@ -2,7 +2,6 @@
 // deleting the account. Backed by Supabase Auth; the Supabase library is loaded only when accounts are
 // set up in config.js, so the app stays small and works the same without them.
 import { SUPABASE } from './config.js';
-import { GOOGLE } from './google.js';
 import * as native from './native.js';
 
 let client = null;
@@ -185,12 +184,15 @@ function googleEnabled() {
   return googleCheck;
 }
 
+/** The web client of the Google project that knows the store app. The account server accepts proofs made for it. */
+export const GOOGLE_CLIENT = '887867729140-g5unhqc514mcenrlq89glecrtn6livc0.apps.googleusercontent.com';
+
 /** On the website: leaves for Google's page and comes back signed in. In the phone app: Google's own sheet, no page change. */
 export async function signInWithGoogle() {
   await need();
   if (!(await googleEnabled())) { googleCheck = null; throw new Error('Google sign-in isn’t available yet. Use your email address instead.'); }
   if (native.isNative()) {
-    const proof = await native.identity(GOOGLE.clientId).catch((err) => {
+    const proof = await native.identity(GOOGLE_CLIENT).catch((err) => {
       const why = native.reason(err);
       throw Object.assign(new Error(native.REASONS[why]), { code: why });
     });

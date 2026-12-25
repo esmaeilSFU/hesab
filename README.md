@@ -64,8 +64,8 @@ The store apps are the same web code packed with [Capacitor](https://capacitorjs
 - **Android:** `npm run android` opens the project in Android Studio. Without Android Studio, the *Native apps* GitHub Action builds a test APK (Actions → the run → Artifacts).
 - **iPhone:** needs a Mac to build, so the *Native apps* GitHub Action builds it on a cloud Mac. App Store releases also need an Apple Developer account.
 - **Google Play:** run the *Google Play build* workflow (Actions tab). It tries the release build on a virtual phone and then makes the signed AAB to upload. It needs the secrets `ANDROID_UPLOAD_KEYSTORE` (the upload key, PKCS12, base64) and `ANDROID_UPLOAD_PASSWORD`. The version comes from `package.json`.
-- **Google sign-in in the apps** (`native.js`) uses Google's own phone software. The app's package name and signing key must be registered as an *Android* OAuth client in the Google Cloud project of `GOOGLE.clientId` (`google.js`), and that client id must be listed in Supabase → Authentication → Google → Client IDs. GitHub signs test builds with the `ANDROID_TEST_KEYSTORE` secret. iPhone also needs an *iOS* client and its `GIDClientID` and URL scheme in `ios/App/App/Info.plist`.
-- Not yet working inside the store apps: Google sign-in and Google Sheets (Google blocks sign-in inside embedded app views; it needs the system browser and a link back to the app).
+- **Google sign-in in the apps** (`native.js`) uses Google's own phone software and is only for the Hesab account. The package name `ca.paragenic.hesab` and each Google Play signing key (Play Console → App signing, current and previous) are registered as *Android* OAuth clients in the Google Cloud project of `GOOGLE_CLIENT` (`account.js`), the same project Supabase uses. Builds signed with another key, such as the test APK, can't sign in with Google. iPhone also needs an *iOS* client there and its `GIDClientID` and URL scheme in `ios/App/App/Info.plist`.
+- **Google Sheets** are offered on the website only.
 
 ## Hosting
 

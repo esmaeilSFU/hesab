@@ -52,6 +52,8 @@ const mode = () => store.get(LS.mode);
 const isDemo = () => mode() === 'demo';
 const isLocal = () => mode() === 'local';
 const isGoogle = () => mode() === 'google';
+/** Google Sheets are offered on the website only: the store app signs in to Google just for the Hesab account. */
+const offersSheets = () => !install.isNativeApp();
 const isCloud = () => mode() === 'cloud';
 const isRemote = () => mode() === 'sheet' || isGoogle() || isCloud();
 /** Data sources whose changes wait on the phone (offline or signed out) and are sent later. */
@@ -639,11 +641,11 @@ const inviteNote = () => (isLocal() && state.snapshot?.transactions.length ? 'Th
 /** "Join a budget someone shared with me". */
 async function joinShared() {
   if (account.signedIn() && await checkInvites({ asked: true })) return;
-  if (!account.configured()) { joinPaste(); return; }
+  if (!account.configured()) { if (offersSheets()) joinPaste(); return; }
   sharing.joinSheet(sharingApp, {
     signIn: () => { sessionStorage.setItem(WANT_JOIN, String(Date.now())); accountUI.openAuth('signin'); },
     check: async () => { if (!(await checkInvites({ asked: true }))) toast('Nothing yet. It appears here as soon as they invite you.', 'bad'); },
-    oldLink: () => joinPaste(),
+    oldLink: offersSheets() ? () => joinPaste() : null,
   });
 }
 const WANT_JOIN = 'hesab.wantJoin';
@@ -1760,7 +1762,7 @@ function settingsSheet({ showConnect = false, asPage = state.tab === 'settings',
     <h3 class="grp">Where your data lives</h3><div class="card src-list">
       ${sourceRow('local', 'On this device', 'Free and private. No account needed.', 'phone')}
       ${account.configured() ? sourceRow('cloud', 'Hesab account', account.signedIn() ? `Synced on every device you sign in to · ${esc(account.user()?.email || '')}` : 'Sign in to keep your budget safe and on all your devices.', 'user') : ''}
-      ${sourceRow('google', 'Google Sheet', 'Sign in with Google. Syncs across your devices.', 'sync')}
+      ${offersSheets() || isGoogle() ? sourceRow('google', 'Google Sheet', 'Sign in with Google. Syncs across your devices.', 'sync') : ''}
     </div>
     ${isCloud() ? `<div class="card form g-panel">
       <div class="row"><span>Account</span><b class="ellip">${esc(account.user()?.email || '-')}</b></div>
@@ -1778,7 +1780,7 @@ function settingsSheet({ showConnect = false, asPage = state.tab === 'settings',
       <button class="txt-btn bad center" id="disconnect">Disconnect Google Sheet</button>
     </div>` : isRemote() && !isCloud() ? '<button class="txt-btn bad center" id="disconnect">Disconnect data source</button>' : ''}
     ${(isGoogle() && isViewOnly()) || isDemo() ? '' : '<button class="txt-btn small center" id="joinOther">' + icon('user', 16) + ' Join a budget someone shared with me</button>'}
-    ${m === 'sheet' || showConnect ? '' : '<button class="txt-btn small center" id="showScript">Advanced: connect with an Apps Script link</button>'}
+    ${m === 'sheet' || showConnect || !offersSheets() ? '' : '<button class="txt-btn small center" id="showScript">Advanced: connect with an Apps Script link</button>'}
     <div id="sheetForm" ${m === 'sheet' || showConnect ? '' : 'hidden'}><div class="card form">
       <label><span>Script URL</span><input id="sUrl" type="url" inputmode="url" placeholder="https://script.google.com/macros/s/./exec" value="${esc(store.get(LS.url) || '')}" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
       <label><span>Token</span><input id="sTok" type="password" placeholder="From setupToken() in Apps Script" value="${esc(store.get(LS.token) || '')}" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
@@ -2050,7 +2052,7 @@ function welcomeMoreSheet() {
     <div class="card list">
       <button type="button" class="settings-navrow" data-more="sample">${row('eye', 'Try it with sample data', 'Look around first; nothing is saved')}</button>
       <label class="settings-navrow restore">${row('shield', 'Restore from a backup', 'Open a backup file you saved from Hesab')}<input type="file" id="welcomeRestore" accept=".json,application/json" hidden></label>
-      <button type="button" class="settings-navrow" data-more="google">${row('sync', 'Use a Google Sheet', 'Keep your budget in your own Google Drive')}</button>
+      ${offersSheets() ? `<button type="button" class="settings-navrow" data-more="google">${row('sync', 'Use a Google Sheet', 'Keep your budget in your own Google Drive')}</button>` : ''}
     </div>`, { onMount: (wrap) => wrap.querySelectorAll('[data-more]').forEach((b) => b.addEventListener('click', () => {
     if (b.dataset.more === 'sample') { closeSheet(true); useMode('demo', demoSnapshot()); return; }
     if (!state.engine) setSnapshot(starterSnapshot());
