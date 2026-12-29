@@ -32,6 +32,13 @@ describe('Google sign-in address', () => {
     assert.equal(p.has('include_granted_scopes'), false);
     assert.equal(p.has('login_hint'), false);
   });
+  test('a sheet confirmed for the store app is granted to the app\'s own Google project', async () => {
+    const { CLIENT_ID } = await import('../native.js');
+    const p = g.authParams({ pick: true, file: ID, state: 's', forApp: true });
+    assert.equal(p.get('client_id'), CLIENT_ID);
+    assert.equal(p.get('scope'), g.GOOGLE.scope);
+    assert.equal(g.authParams({ pick: true, file: ID, state: 's' }).get('client_id'), g.GOOGLE.clientId);
+  });
   test('renewing goes straight to the same account', () => {
     const p = g.authParams({ silent: true, state: 's', hint: 'me@example.com' });
     assert.equal(p.get('prompt'), 'none');

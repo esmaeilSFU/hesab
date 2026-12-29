@@ -163,9 +163,9 @@ export function joinSheet(app, { signIn, check, oldLink }) {
       <h2 class="auth-title">${u ? 'No invitation yet' : 'Join a shared budget'}</h2>
       <p class="auth-lead">${u ? `Ask them to open <b>Settings → Sharing</b> and invite <b>${esc(u.email)}</b>. It then appears here by itself.` : 'Sign in with the email address they invited. The budget will be waiting for you; there is no link to open.'}</p>
       <button class="primary" id="joGo">${u ? 'Check again' : 'Sign in or create an account'}</button>
-      ${oldLink ? '<button class="txt-btn center" id="joOld">I have an older Google Sheet link</button>' : ''}
+      <button class="txt-btn center" id="joOld">I have a Google Sheet link</button>
     </div>`, { onMount: (wrap) => {
     $('#joGo', wrap).addEventListener('click', () => (u ? check() : signIn()));
-    $('#joOld', wrap)?.addEventListener('click', () => oldLink());
+    $('#joOld', wrap).addEventListener('click', () => oldLink());
   } });
 }

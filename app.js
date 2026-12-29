@@ -3,12 +3,13 @@ import { Api } from './api.js';
 import { demoSnapshot } from './demo.js';
 import { starterSnapshot, loadLocal, saveLocal, clearLocal, newId, toCSV, importCSV, toBackup, fromBackup, saveFile } from './data.js';
 import { openSetup, loadDraft, clearDraft } from './setup.js';
-import { openOutside } from './native.js';
+import { openOutside, isOldSite } from './native.js';
 import * as sharing from './sharing.js';
 import { money, compact, shortDate, dayTitle, weekRange, esc, catStyle } from './format.js';
 import { icon } from './icons.js';
 import * as chart from './charts.js';
 import * as install from './install.js';
+import * as moving from './moving.js';
 import * as g from './google.js';
 import * as track from './track.js';
 import * as lists from './lists.js';
@@ -52,8 +53,6 @@ const mode = () => store.get(LS.mode);
 const isDemo = () => mode() === 'demo';
 const isLocal = () => mode() === 'local';
 const isGoogle = () => mode() === 'google';
-/** Google Sheets are offered on the website only: the store app signs in to Google just for the Hesab account. */
-const offersSheets = () => !install.isNativeApp();
 const isCloud = () => mode() === 'cloud';
 const isRemote = () => mode() === 'sheet' || isGoogle() || isCloud();
 /** Data sources whose changes wait on the phone (offline or signed out) and are sent later. */
@@ -464,18 +463,16 @@ async function googleConnect(how, starter = null) {
   if (!g.hasToken()) { g.signIn({ after: how }); return; }
   if (how === 'pick') { existingSheetChooser(); return; }
   try {
-    // A budget on this phone is used as it is; someone new answers the setup questions first.
-    if (!starter && isLocal() && state.snapshot) starter = structuredClone(state.snapshot);
+    // The budget in use moves as it is; someone new answers the setup questions first.
+    const here = (isLocal() || isCloud()) && state.snapshot ? structuredClone(state.snapshot) : null;
+    starter ||= here;
     if (!starter) { closeSheet(true); setUpBudget((snap) => googleConnect('create', snap)); return; }
-    const local = isLocal() && state.snapshot?.transactions.length ? state.snapshot : null;
+    if (isCloud() && pendingCount() && !confirm(`${pendingCount()} change(s) haven't reached your Hesab account yet. They can be copied to your new sheet, but not to your account. Continue?`)) return;
     toast('Creating your Hesab sheet…');
     const sheet = await g.createSheet(starter);
-    if (local && confirm(`Copy the ${local.transactions.length} entries on this phone into your new Google Sheet?`)) {
-      const client = new g.SheetsClient(sheet);
-      g.setChosenSheet(sheet);
-      for (const t of [...local.transactions].sort((a, b) => (a.date < b.date ? -1 : 1))) {
-        await client.add({ amount: t.amount, category: t.category, date: t.date, note: t.note });
-      }
+    const n = here?.transactions.length || 0;
+    if (n && confirm(`Copy your ${n} ${n === 1 ? 'entry' : 'entries'} into your new Google Sheet?${isCloud() ? ' They stay in your Hesab account too.' : ''}`)) {
+      await new g.SheetsClient(sheet).addMany(here.transactions.sort((a, b) => (a.date < b.date ? -1 : 1)));
     }
     await connectTo(sheet);
   } catch (e) {
@@ -501,7 +498,7 @@ async function connectTo(sheet, { fromLink = false, join = false } = {}) {
     if (e.code === 'access' && join) joinSheet(install.isNativeApp() && confirmedOutside !== sheet.id ? 'confirm' : 'failed');
     else if (e.code === 'access' && fromLink) {
       store.set(JOIN_KEY, JSON.stringify({ id: sheet.id, view: false }));
-      joinSheet('link');
+      joinSheet(install.isNativeApp() ? 'confirm' : 'link');
     } else toast(e.message, 'bad');
     if (e.code === 'format') googleSheetChooser();
     return false;
@@ -641,11 +638,11 @@ const inviteNote = () => (isLocal() && state.snapshot?.transactions.length ? 'Th
 /** "Join a budget someone shared with me". */
 async function joinShared() {
   if (account.signedIn() && await checkInvites({ asked: true })) return;
-  if (!account.configured()) { if (offersSheets()) joinPaste(); return; }
+  if (!account.configured()) { joinPaste(); return; }
   sharing.joinSheet(sharingApp, {
     signIn: () => { sessionStorage.setItem(WANT_JOIN, String(Date.now())); accountUI.openAuth('signin'); },
     check: async () => { if (!(await checkInvites({ asked: true }))) toast('Nothing yet. It appears here as soon as they invite you.', 'bad'); },
-    oldLink: offersSheets() ? () => joinPaste() : null,
+    oldLink: () => joinPaste(),
   });
 }
 const WANT_JOIN = 'hesab.wantJoin';
@@ -655,37 +652,48 @@ const askedRecently = (key) => Date.now() - Number(sessionStorage.getItem(key) |
 const JOIN_KEY = 'hesab.join';
 const pendingJoin = () => { try { return JSON.parse(store.get(JOIN_KEY)); } catch { return null; } };
 
-// The phone app can't show Google's "choose this sheet" page, so someone else's sheet is confirmed once on the
-// website; Google then lets the app open it too, with the same account.
+// The phone app can't show Google's "choose this sheet" page, so a sheet that the app didn't create is confirmed
+// once on the website; Google then lets the app open it too, with the same account.
 let confirmedOutside = null; // id of the sheet whose page was opened this way
 
 /** why: '' (invited), 'link' (a pasted sheet link), 'confirm' (phone app: the website step is needed),
- *  'cancelled' or 'failed' (came back without access). */
+ *  'cancelled' or 'failed' (came back without access).
+ *  j.app: the store app sent the person to this website to confirm the sheet for it. */
 function joinSheet(why = '') {
   const j = pendingJoin(); if (!j) return;
-  if (isGoogle() && g.chosenSheet()?.id === j.id) { store.set(JOIN_KEY, null); toast('You\'re already on this budget.'); return; }
+  if (!j.app && isGoogle() && g.chosenSheet()?.id === j.id) { store.set(JOIN_KEY, null); toast('You\'re already on this budget.'); return; }
   openSheet(`
-    <div class="sheet-h"><span style="width:56px"></span><b>Shared budget</b><button class="txt-btn" id="jLater">Not now</button></div>
+    <div class="sheet-h"><span style="width:56px"></span><b>${j.app ? 'Hesab app' : why === 'confirm' ? 'Your sheet' : 'Shared budget'}</b><button class="txt-btn" id="jLater">Not now</button></div>
     <div class="install-hero"><span class="g-badge">${icon('user', 30)}</span>
-      <p>${why === 'failed' ? 'That Google account can\'t open this budget. Choose the <b>account the invitation was sent to</b>, or ask the owner to invite you again.'
+      <p>${j.app ? `${why === 'cancelled' ? 'Not confirmed yet. ' : ''}Let the Hesab app open this sheet: use the <b>same Google account</b> as in the app and select the sheet.`
+        : why === 'failed' ? 'That Google account can\'t open this budget. Choose the <b>account the invitation was sent to</b>, or ask the owner to invite you again.'
         : why === 'cancelled' ? 'Not connected yet. If Google showed no sheet, choose the <b>account the invitation was sent to</b>.'
         : why === 'confirm' ? 'One last step: confirm this sheet in your browser with the <b>same Google account</b>, then come back here.'
         : why === 'link' ? 'One last step: confirm this sheet with Google, using the <b>account that can open it</b>.'
         : `Someone shared a Hesab budget with you${j.view ? ' to view' : ''}. Use the <b>Google account the invitation was sent to</b>.`}</p></div>
-    <button class="primary" id="jGo">${why === 'confirm' ? 'Confirm in browser' : why === 'failed' || why === 'cancelled' ? 'Try again with Google' : 'Join with Google'}</button>
-    ${why === 'failed' || why === 'cancelled' ? '<button class="txt-btn center" id="jWide">Still not working? Connect another way</button>' : ''}
-    <p class="hint center">${install.isNativeApp() ? 'You only do this once for each shared budget.' : 'Google shows you this one sheet: select it and you\'re in.'} Hesab can't see your other files.${isLocal() && state.snapshot?.transactions.length ? ' Your entries on this phone stay here; the app will show the shared budget.' : ''}</p>`, {
+    <button class="primary" id="jGo">${why === 'confirm' ? 'Confirm in browser' : j.app ? 'Continue with Google' : why === 'failed' || why === 'cancelled' ? 'Try again with Google' : 'Join with Google'}</button>
+    ${!install.isNativeApp() && !j.app && (why === 'failed' || why === 'cancelled') ? '<button class="txt-btn center" id="jWide">Still not working? Connect another way</button>' : ''}
+    <p class="hint center">${install.isNativeApp() ? 'You only do this once for each sheet.' : 'Google shows you this one sheet: select it and you\'re in.'} Hesab can't see your other files.${!j.app && isLocal() && state.snapshot?.transactions.length ? ' Your entries on this phone stay here; the app will show the shared budget.' : ''}</p>`, {
     onMount(wrap) {
       $('#jLater', wrap).addEventListener('click', () => { store.set(JOIN_KEY, null); closeSheet(); });
       $('#jGo', wrap).addEventListener('click', () => {
-        if (install.isNativeApp() && (why === 'confirm' || why === 'failed')) { confirmedOutside = j.id; openOutside(g.joinLink(j.id, j.view ? 'reader' : '')); return; }
-        g.signIn({ after: 'join', pick: true, file: j.id });
+        if (install.isNativeApp() && (why === 'confirm' || why === 'failed')) { confirmedOutside = j.id; openOutside(g.confirmLink(j.id)); return; }
+        g.signIn({ after: j.app ? 'app' : 'join', pick: true, file: j.id });
       });
       $('#jWide', wrap)?.addEventListener('click', () => {
         if (confirm('Google will ask to let Hesab open all your Google Sheets and may show a warning. If there is a checkbox for Google Sheets, tick it. Hesab only uses this budget. Continue?')) g.signIn({ after: 'join', sheets: true });
       });
     },
   });
+}
+
+/** The sheet was confirmed for the store app: nothing changes on this website. */
+function confirmedForApp() {
+  store.set(JOIN_KEY, null);
+  openSheet(`
+    <div class="sheet-h"><span style="width:56px"></span><b>Hesab app</b><button class="txt-btn" data-close>Done</button></div>
+    <div class="install-hero"><span class="g-badge">${icon('check', 30)}</span>
+      <p>Done. Go back to the <b>Hesab app</b>: your sheet opens there.</p></div>`);
 }
 
 /** Home Screen app: a budget joined in Safari shows up here once, as an offer to switch to it. */
@@ -784,6 +792,26 @@ function renderChrome() {
   document.querySelectorAll('.tab').forEach((b) => b.classList.toggle('on', b.dataset.tab === state.tab));
   const s = $('#syncBtn');
   if (s) s.classList.toggle('spin', state.syncing);
+  renderTabPerson();
+}
+
+/** Signed in to a Hesab account: the Settings tab shows the person's photo, or their initials when there is
+ *  no photo (or it hasn't loaded, as when offline). Signed out, it shows the drawn icon. */
+function renderTabPerson() {
+  const tab = $('.tab[data-tab="settings"]'), u = account.user();
+  const initials = u ? account.initials(u.name, u.email) : '';
+  const key = u ? `${initials} ${u.photo}` : '';
+  if ((tab.dataset.person || '') === key) return;
+  tab.dataset.person = key;
+  $('.tab-person', tab)?.remove();
+  tab.setAttribute('aria-label', u ? `Settings, signed in as ${u.name || u.email}` : 'Settings');
+  if (!u) return;
+  const mark = Object.assign(document.createElement('span'), { className: 'tab-person', textContent: initials });
+  tab.prepend(mark);
+  if (!u.photo) return;
+  const img = Object.assign(new Image(26, 26), { alt: '', referrerPolicy: 'no-referrer' });
+  img.onload = () => mark.replaceChildren(img);
+  img.src = u.photo;
 }
 
 function render() {
@@ -803,10 +831,20 @@ function render() {
 function renderInstallBanner() {
   $('.install-banner')?.remove();
   if (!mode() || isDemo()) return;
-  const html = install.installBannerHTML();
+  const html = isOldSite() ? moving.bannerHTML() : install.installBannerHTML();
   if (html) document.body.insertAdjacentHTML('beforeend', html);
 }
 install.onInstallChange(() => renderInstallBanner());
+
+async function saveBackup() {
+  if (await saveFile(`hesab-backup-${todayISO()}.json`, toBackup(state.snapshot, lists.exportData()), 'application/json')) store.set('hesab.lastBackup', todayISO());
+}
+
+function moveSheet() {
+  openSheet(moving.guideHTML(mode(), { phone: install.isMobile, pending: isQueued() ? pendingCount() : 0 }), {
+    onMount: (wrap) => $('#moveBackup', wrap)?.addEventListener('click', saveBackup),
+  });
+}
 
 function installSheet() {
   openSheet(`
@@ -1753,6 +1791,8 @@ function settingsSheet({ showConnect = false, asPage = state.tab === 'settings',
   const dataWhere = isLocal() ? 'On this device · Private' : isCloud() ? 'Saved in your Hesab account' : isGoogle() ? 'Synced with Google Sheets' : isDemo() ? 'Sample budget' : 'Connected budget';
   const homePage = `
     ${accountUI.card() || `<div class="card settings-account"><span class="settings-account-mark">${icon('gear', 22)}</span><span><b>Hesab budget</b><small>${dataWhere}</small></span></div>`}
+    ${isOldSite() ? `<div class="card settings-navlist"><button type="button" class="settings-navrow" data-act="moveGuide">
+    <span class="settings-nav-icon">${icon('right', 20)}</span><span class="settings-nav-copy"><b>Move to the new address</b><small>Hesab has a new address</small></span>${icon('right', 17)}</button></div>` : ''}
     <h3 class="grp">Budget</h3><div class="card settings-navlist">${settingsRow('budget', 'Budget setup', 'Spending, bills, investments and income', 'list')}${isDemo() || !account.configured() ? '' : `<button type="button" class="settings-navrow" data-act="sharing">
     <span class="settings-nav-icon">${icon('user', 20)}</span><span class="settings-nav-copy"><b>Sharing</b><small>${shareDetail}</small></span>${icon('right', 17)}</button>`}</div>
     <h3 class="grp">Data</h3><div class="card settings-navlist">${settingsRow('data', 'Data & sync', 'Choose where your budget is saved', 'sync')}${settingsRow('backup', 'Backup & import', 'Move or export your budget', 'shield')}</div>
@@ -1761,8 +1801,8 @@ function settingsSheet({ showConnect = false, asPage = state.tab === 'settings',
   const dataPage = `
     <h3 class="grp">Where your data lives</h3><div class="card src-list">
       ${sourceRow('local', 'On this device', 'Free and private. No account needed.', 'phone')}
-      ${account.configured() ? sourceRow('cloud', 'Hesab account', account.signedIn() ? `Synced on every device you sign in to · ${esc(account.user()?.email || '')}` : 'Sign in to keep your budget safe and on all your devices.', 'user') : ''}
-      ${offersSheets() || isGoogle() ? sourceRow('google', 'Google Sheet', 'Sign in with Google. Syncs across your devices.', 'sync') : ''}
+      ${account.configured() ? sourceRow('cloud', 'Hesab account · Recommended', account.signedIn() ? `Synced on every device you sign in to · ${esc(account.user()?.email || '')}` : 'Sync all your devices and share with someone.', 'user') : ''}
+      ${sourceRow('google', 'Google Sheet', `Your budget in a sheet in your own Google Drive.${account.configured() ? ' To share it inside the app, use a Hesab account.' : ''}`, 'sync')}
     </div>
     ${isCloud() ? `<div class="card form g-panel">
       <div class="row"><span>Account</span><b class="ellip">${esc(account.user()?.email || '-')}</b></div>
@@ -1780,7 +1820,7 @@ function settingsSheet({ showConnect = false, asPage = state.tab === 'settings',
       <button class="txt-btn bad center" id="disconnect">Disconnect Google Sheet</button>
     </div>` : isRemote() && !isCloud() ? '<button class="txt-btn bad center" id="disconnect">Disconnect data source</button>' : ''}
     ${(isGoogle() && isViewOnly()) || isDemo() ? '' : '<button class="txt-btn small center" id="joinOther">' + icon('user', 16) + ' Join a budget someone shared with me</button>'}
-    ${m === 'sheet' || showConnect || !offersSheets() ? '' : '<button class="txt-btn small center" id="showScript">Advanced: connect with an Apps Script link</button>'}
+    ${m === 'sheet' || showConnect || install.isNativeApp() ? '' : '<button class="txt-btn small center" id="showScript">Advanced: connect with an Apps Script link</button>'}
     <div id="sheetForm" ${m === 'sheet' || showConnect ? '' : 'hidden'}><div class="card form">
       <label><span>Script URL</span><input id="sUrl" type="url" inputmode="url" placeholder="https://script.google.com/macros/s/./exec" value="${esc(store.get(LS.url) || '')}" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
       <label><span>Token</span><input id="sTok" type="password" placeholder="From setupToken() in Apps Script" value="${esc(store.get(LS.token) || '')}" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
@@ -1888,9 +1928,7 @@ function settingsSheet({ showConnect = false, asPage = state.tab === 'settings',
       }));
 
       $('#exportCsv', wrap)?.addEventListener('click', () => saveFile(`hesab-${todayISO()}.csv`, toCSV(state.snapshot), 'text/csv'));
-      $('#backupSave', wrap)?.addEventListener('click', async () => {
-        if (await saveFile(`hesab-backup-${todayISO()}.json`, toBackup(state.snapshot, lists.exportData()), 'application/json')) store.set('hesab.lastBackup', todayISO());
-      });
+      $('#backupSave', wrap)?.addEventListener('click', saveBackup);
       $('#backupLoad', wrap)?.addEventListener('change', async (ev) => {
         const file = ev.target.files?.[0]; if (!file) return;
         try {
@@ -2052,7 +2090,7 @@ function welcomeMoreSheet() {
     <div class="card list">
       <button type="button" class="settings-navrow" data-more="sample">${row('eye', 'Try it with sample data', 'Look around first; nothing is saved')}</button>
       <label class="settings-navrow restore">${row('shield', 'Restore from a backup', 'Open a backup file you saved from Hesab')}<input type="file" id="welcomeRestore" accept=".json,application/json" hidden></label>
-      ${offersSheets() ? `<button type="button" class="settings-navrow" data-more="google">${row('sync', 'Use a Google Sheet', 'Keep your budget in your own Google Drive')}</button>` : ''}
+      <button type="button" class="settings-navrow" data-more="google">${row('sync', 'Use a Google Sheet', 'Keep your budget in your own Google Drive')}</button>
     </div>`, { onMount: (wrap) => wrap.querySelectorAll('[data-more]').forEach((b) => b.addEventListener('click', () => {
     if (b.dataset.more === 'sample') { closeSheet(true); useMode('demo', demoSnapshot()); return; }
     if (!state.engine) setSnapshot(starterSnapshot());
@@ -2070,6 +2108,7 @@ function welcomeView() {
       <li>${icon('chart', 20)}<span><b>Clear insights</b>: pace, a monthly report, what's left to save, and yearly cash flow</span></li>
       <li>${icon('shield', 20)}<span><b>Private by default</b>: your data stays on this phone</span></li>
     </ul>
+    ${moving.welcomeHTML()}
     <div class="w-actions">
       <button class="primary" data-act="start">Start my budget</button>
       ${account.configured() ? `<button class="ghost" data-act="welcomeSignIn">Sign in</button>
@@ -2077,7 +2116,7 @@ function welcomeView() {
       <button class="txt-btn center" data-act="welcomeMore">More options</button>
     </div>
     ${!install.isMobile ? `<div class="w-qr">${install.qrSVG(install.appURL(), 112)}<p><b>Using a computer?</b><small>Scan to open Hesab on your phone and add it to the Home Screen.</small></p></div>`
-      : !install.isStandalone() ? `<button class="w-install" data-act="installGuide">${icon('phone', 18)}<span>How to install on this phone</span>${icon('right', 14)}</button>` : ''}
+      : !install.isStandalone() && !isOldSite() ? `<button class="w-install" data-act="installGuide">${icon('phone', 18)}<span>How to install on this phone</span>${icon('right', 14)}</button>` : ''}
   </section>`;
 }
 
@@ -2142,6 +2181,8 @@ document.addEventListener('click', (ev) => {
     case 'start': startFresh(); break;
     case 'installGuide': installSheet(); break;
     case 'installNow': install.promptInstall().then((ok) => { if (ok) toast('Hesab is installed'); renderInstallBanner(); }); break;
+    case 'moveGuide': moveSheet(); break;
+    case 'moveLater': moving.later(); renderInstallBanner(); break;
     case 'dismissInstall': install.dismissBanner(); renderInstallBanner(); break;
     case 'shareLink': install.shareLink().then((r) => r === 'copied' && toast('Link copied')); break;
     case 'connectSheet': setSnapshot(starterSnapshot()); state.tab = 'settings'; state.settingsPage = 'data'; render(); settingsSheet({ showConnect: true, asPage: true }); window.scrollTo({ top: 0 }); break;
@@ -2238,6 +2279,7 @@ function startAccounts() {
   accountUI.setup({ openSheet, closeSheet, toast, beforeSignOut, afterSignOut, deleteNote });
   account.onChange((event) => {
     if (!['INITIAL_SESSION', 'SIGNED_IN', 'SIGNED_OUT', 'USER_UPDATED', 'PROFILE'].includes(event)) return;
+    renderTabPerson();
     if (event === 'SIGNED_OUT' && state.settingsPage === 'account') state.settingsPage = 'home';
     if (event === 'SIGNED_IN') setTimeout(afterSignIn, 0);
     if (event === 'SIGNED_OUT') { stopWatching(); inviteCount = 0; }
@@ -2423,7 +2465,8 @@ function deleteNote() {
 
 /** Carries on with what Google sign-in was for. On the website this runs after the page comes back. */
 function afterGoogle(back) {
-  if (back.ok && back.after === 'join') finishJoin();
+  if (back.after === 'app') { if (back.ok && back.picked.includes(pendingJoin()?.id)) confirmedForApp(); else joinSheet('cancelled'); }
+  else if (back.ok && back.after === 'join') finishJoin();
   else if (back.after === 'join' && pendingJoin()) { if (back.message) toast(back.message, 'bad'); joinSheet('cancelled'); }
   else if (back.ok && back.after === 'browse') { if (back.picked[0]) connectTo({ id: back.picked[0], name: 'Google Sheet' }); else existingSheetChooser(); }
   else if (back.ok && (back.after === 'create' || back.after === 'pick')) googleConnect(back.after);
@@ -2437,7 +2480,7 @@ function afterGoogle(back) {
   // Opened from a "join this budget" invitation link?
   const qp = new URLSearchParams(location.search);
   if (qp.get('join')) {
-    store.set(JOIN_KEY, JSON.stringify({ id: qp.get('join').replace(/[^a-zA-Z0-9_-]/g, ''), view: qp.has('view') }));
+    store.set(JOIN_KEY, JSON.stringify({ id: qp.get('join').replace(/[^a-zA-Z0-9_-]/g, ''), view: qp.has('view'), app: qp.has('app') && !install.isNativeApp() }));
     history.replaceState(null, '', location.pathname + location.hash);
   }
   g.onNativeSignIn(afterGoogle);

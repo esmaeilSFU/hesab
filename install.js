@@ -2,7 +2,7 @@
 // prompt, and a QR code that opens the app on a phone. iOS has no install API, so it gets
 // clear step-by-step instructions instead.
 import { icon } from './icons.js';
-import { isNative, publicURL } from './native.js';
+import { isNative, isOldSite, shareURL } from './native.js';
 
 const ua = navigator.userAgent;
 export const isIOS = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
@@ -14,7 +14,7 @@ export const isStandalone = () => isNativeApp() || window.matchMedia('(display-m
 const inAppBrowser = /FBAN|FBAV|Instagram|Line\/|Telegram|WhatsApp|Snapchat|LinkedInApp/i.test(ua);
 const iosSafari = isIOS && /Safari/.test(ua) && !/CriOS|FxiOS|EdgiOS|OPiOS/.test(ua);
 
-export const appURL = publicURL;
+export const appURL = shareURL;
 
 // Android / desktop Chrome hand us a real install prompt.
 let deferred = null;
@@ -89,7 +89,7 @@ export function installBannerHTML() {
 
 /** Full instructions sheet body (also used on the welcome screen and in Settings). */
 export function installGuideHTML({ showQR = !isMobile } = {}) {
-  const steps = installSteps();
+  const steps = isOldSite() ? null : installSteps(); // installing the old address would only have to be undone
   const url = appURL();
   return `
     ${steps ? `<ol class="steps">${steps.map((s, i) => `<li><span class="step-n">${i + 1}</span><span>${s}</span></li>`).join('')}</ol>` : ''}

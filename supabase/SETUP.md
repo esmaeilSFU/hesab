@@ -19,8 +19,8 @@ About 15 minutes, once. Until `config.js` has a URL and key, the app works as be
 
 **Authentication → URL Configuration**
 
-- **Site URL:** `https://esmaeilsfu.github.io/hesab/` (or your own domain later)
-- **Redirect URLs:** add the Site URL, plus `http://127.0.0.1:5501/` and `http://localhost:5501/` for local testing. These are used by Google sign-in.
+- **Site URL:** `https://hesab.paragenic.ca/`
+- **Redirect URLs:** add the Site URL and the old address `https://esmaeilsfu.github.io/hesab/**` (it stays up for people who haven't moved), plus `http://127.0.0.1:5501/` and `http://localhost:5501/` for local testing. These are used by Google sign-in.
 
 ## 4. Email and password
 
@@ -63,7 +63,7 @@ which doesn't share storage with the app installed on the Home Screen, so a link
 
 1. In [Google Cloud Console](https://console.cloud.google.com/) → the same project as the Sheets sign-in →
    **APIs & Services → Credentials → Create credentials → OAuth client ID → Web application**, named *Hesab accounts*.
-   - Authorized JavaScript origins: `https://esmaeilsfu.github.io`
+   - Authorized JavaScript origins: `https://hesab.paragenic.ca` and `https://esmaeilsfu.github.io`
    - Authorized redirect URIs: the **Callback URL** shown in Supabase under **Authentication → Sign In / Providers → Google**
      (it looks like `https://<project-ref>.supabase.co/auth/v1/callback`).
 2. Copy the new client ID and client secret into that Google provider in Supabase and turn it on.

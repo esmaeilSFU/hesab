@@ -1,23 +1,30 @@
 // The App Store / Google Play app (Capacitor): Google sign-in through Google's own phone software, because
-// Google refuses its sign-in web page inside an app. On the website nothing here is used except SITE.
+// Google refuses its sign-in web page inside an app. On the website only the addresses here are used.
 // The app has no bundler, so plugins are called through the bridge Capacitor puts on window.
 
 /** The public website: links sent to other people must point here, not to the app's internal address. */
-export const SITE = 'https://esmaeilsfu.github.io/hesab/';
+export const SITE = 'https://hesab.paragenic.ca/';
+/** The first address. It still works, for people whose budget is saved in the browser there (see moving.js). */
+export const isOldSite = () => !isNative() && globalThis.location?.hostname === 'esmaeilsfu.github.io';
+/** The web client of the Google project that knows the store app. The account server accepts proofs made for it. */
+export const CLIENT_ID = '887867729140-g5unhqc514mcenrlq89glecrtn6livc0.apps.googleusercontent.com';
 export const isNative = () => !!globalThis.Capacitor?.isNativePlatform?.();
 
 const plugin = (method, options = {}) => globalThis.Capacitor.nativePromise('GoogleSignIn', method, options);
 
-/** Address of the app for links that leave it. */
+/** The address this app runs at, where sign-in pages come back to. */
 export const publicURL = () => (isNative() ? SITE : location.origin + location.pathname.replace(/index\.html$/, ''));
+
+/** The address to give to other people and other devices. */
+export const shareURL = () => (isOldSite() ? SITE : publicURL());
 
 /** Opens a web page in the phone's browser, outside the app. */
 export const openOutside = (url) => window.open(url, '_blank', 'noopener');
 
 let started = null;
 /** The phone's sign-in always takes the *web* client id; Google matches the app by its package name and signature. */
-function start(clientId) {
-  started ||= plugin('initialize', { clientId }).catch((err) => { started = null; throw err; });
+function start() {
+  started ||= plugin('initialize', { clientId: CLIENT_ID }).catch((err) => { started = null; throw err; });
   return started;
 }
 
@@ -40,14 +47,14 @@ export const REASONS = {
 };
 
 /** Access to the given scopes. Shows Google's screen only when the person hasn't agreed to them yet. */
-export async function accessToken(clientId, scopes) {
-  await start(clientId);
+export async function accessToken(scopes) {
+  await start();
   return (await plugin('authorize', { scopes })).accessToken;
 }
 
 /** Who the person is, as proof for the Hesab account: { idToken, nonce }. */
-export async function identity(clientId) {
-  await start(clientId);
+export async function identity() {
+  await start();
   // Google gets only the hash; the account server gets the original, so a stolen proof can't be reused.
   const nonce = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('');
   const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(nonce)));

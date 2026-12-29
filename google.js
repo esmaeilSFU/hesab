@@ -5,9 +5,11 @@ import { ApiError } from './api.js';
 import * as native from './native.js';
 import { todayISO, parseRepeat, repeatValue } from './engine.js';
 
+// The website and the store app belong to different Google projects, and drive.file is granted per project:
+// a sheet made or chosen in one is not open to the other until the person confirms it once (see confirmLink).
 export const GOOGLE = {
   clientId: '245754808267-njukruqopk9hqrclcoil0htdtlg559fo.apps.googleusercontent.com',
-  apiKey: 'AIzaSyDk0mK8YfxHjVHp7b4B4DxW_wYNJGhYyf8', // restricted to the Picker API on esmaeilsfu.github.io
+  apiKey: 'AIzaSyDk0mK8YfxHjVHp7b4B4DxW_wYNJGhYyf8', // restricted to the Picker API on hesab.paragenic.ca and esmaeilsfu.github.io
   appId: '245754808267',
   scope: 'https://www.googleapis.com/auth/drive.file',
   // Fallback for joining a shared budget. Normally the joiner confirms that one sheet on Google's own page
@@ -51,7 +53,7 @@ export const onNativeSignIn = (fn) => { onNative = fn; };
 /** The phone keeps tokens itself and doesn't say how old one is, so ask it again after a few minutes. */
 function nativeToken() {
   asking ||= (async () => {
-    const t = await native.accessToken(GOOGLE.clientId, ls.get(K.wide) ? [GOOGLE.scope, GOOGLE.sheetsScope] : [GOOGLE.scope]);
+    const t = await native.accessToken([GOOGLE.scope]);
     if (!t || t === refused) throw new Error('expired');
     ss.set(K.token, t);
     ss.set(K.tokenExp, String(Date.now() + 6 * 60_000));
@@ -81,8 +83,7 @@ function expired() {
   throw new ApiError('auth', 'Your Google sign-in expired.');
 }
 
-async function nativeSignIn({ after, sheets }) {
-  if (sheets) ls.set(K.wide, '1');
+async function nativeSignIn({ after }) {
   blocked = false;
   ss.set(K.tokenExp, null);
   try { await nativeToken(); onNative({ ok: true, after, picked: [] }); }
@@ -98,21 +99,22 @@ async function nativeSignIn({ after, sheets }) {
  * pick: Google also shows its file chooser as part of signing in, limited to `file` when given. Choosing a
  * sheet there lets Hesab open it from then on, even when someone else owns it. It is a full page, not a
  * frame, so it doesn't depend on the cookies iPhone Safari blocks.
+ * after 'app': the sheet is chosen for the store app, not for this website (see confirmLink).
  */
 export function signIn({ silent = false, after = '', sheets = false, pick = false, file = '' } = {}) {
-  if (native.isNative()) { nativeSignIn({ after, sheets }); return; }
+  if (native.isNative()) { nativeSignIn({ after }); return; }
   const state = crypto.getRandomValues(new Uint32Array(2)).join('-');
   ls.set(K.state, state);
   ls.set(K.after, after);
-  const p = authParams({ silent, sheets, pick, file, state, hint: ls.get(K.hint) });
-  if (!p.has('login_hint')) ls.set(K.hint, null); // another account may be chosen
+  const p = authParams({ silent, sheets, pick, file, state, hint: ls.get(K.hint), forApp: after === 'app' });
+  if (!p.has('login_hint') && after !== 'app') ls.set(K.hint, null); // another account may be chosen
   location.assign('https://accounts.google.com/o/oauth2/v2/auth?' + p);
 }
 
 /** The query for Google's sign-in page. */
-export function authParams({ silent, sheets, pick, file, state, hint }) {
+export function authParams({ silent, sheets, pick, file, state, hint, forApp = false }) {
   const p = new URLSearchParams({
-    client_id: GOOGLE.clientId, redirect_uri: redirectURI(), response_type: 'token',
+    client_id: forApp ? native.CLIENT_ID : GOOGLE.clientId, redirect_uri: redirectURI(), response_type: 'token',
     scope: sheets ? `${GOOGLE.scope} ${GOOGLE.sheetsScope}` : GOOGLE.scope, state,
   });
   if (pick) {
@@ -144,13 +146,16 @@ export function handleRedirect() {
   if (h.get('error')) return { ok: false, after, error: h.get('error') };
   const t = h.get('access_token');
   if (!t) return { ok: false, after, error: 'no_token' };
+  const picked = (h.get('picked_file_ids') || '').split(',').filter((id) => /^[\w-]+$/.test(id));
+  // Chosen for the store app: this token is the app's, so the website's own sign-in stays as it was.
+  if (after === 'app') return { ok: true, after, picked };
   const exp = String(Date.now() + Number(h.get('expires_in') || 3600) * 1000);
   ss.set(K.token, t);
   ss.set(K.tokenExp, exp);
   ls.set(K.exp, exp);
   ls.set(K.token, null); // drop a token saved by older versions
   ss.set(K.silent, null);
-  return { ok: true, after, picked: (h.get('picked_file_ids') || '').split(',').filter((id) => /^[\w-]+$/.test(id)) };
+  return { ok: true, after, picked };
 }
 
 /** Remembers which Google account is in use (on this device only), so renewing the sign-in goes straight to it. */
@@ -249,7 +254,10 @@ export async function saveJoined(entry) {
 }
 
 /** The link that opens Hesab and joins this sheet. */
-export const joinLink = (fileId, role) => `${redirectURI()}?join=${encodeURIComponent(fileId)}${role === 'reader' ? '&view=1' : ''}`;
+export const joinLink = (fileId, role) => `${native.shareURL()}?join=${encodeURIComponent(fileId)}${role === 'reader' ? '&view=1' : ''}`;
+
+/** Store app: the website page where a sheet the app can't open yet is confirmed for it with Google. */
+export const confirmLink = (fileId) => joinLink(fileId) + '&app=1';
 
 // ───────────── chosen sheet
 
@@ -448,6 +456,16 @@ export class SheetsClient {
       date: entry.date, amount: entry.amount, type: c[3], expenseType: c[4], category: entry.category, note: entry.note || '' };
   }
 
+  /** Writes many entries at once, for a budget that moves into a new sheet: Google limits requests per minute. */
+  async addMany(entries) {
+    if (!entries.length) return;
+    await this.#meta();
+    const cats = await this.#categories(), now = nowSerial();
+    // Ids come from the timestamps, so every row gets its own second.
+    const values = entries.map((e, i) => this.#row(e, cats, now - (entries.length - 1 - i) / 86400));
+    await call(`${this.id}/values/${q('Ledger!A:G')}:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS`, { method: 'POST', body: { values } });
+  }
+
   /** Finds the Ledger row that still holds an entry. Rows move when others are added or deleted, and
    *  some rows have no timestamp, so the entry's own values (date, amount, category, note) confirm it. */
   async #resolveRow(tx) {
@@ -572,7 +590,7 @@ export async function createSheet(starter) {
       { properties: { sheetId: 1, title: 'Ledger', gridProperties: { frozenRowCount: 1 } }, data: [{ rowData: [head(LEDGER_HEAD)] }] },
       { properties: { sheetId: 2, title: 'Categories', gridProperties: { frozenRowCount: 1 } }, data: [{ rowData: [head(['Category', 'Type', 'Expense Type']), ...rows(cats.map((c) => [c.name, c.type, c.expenseType]))] }] },
       { properties: { sheetId: 3, title: 'Budget', gridProperties: { frozenRowCount: 1 } }, data: [{ rowData: [head(['Category', 'Weekly Target', 'Planned Amount', 'Repeats']), ...rows(starter.budget.map((b) => [b.category, b.weeklyTarget || '', b.monthlyPlan || '', b.repeat || '']))] }] },
-      { properties: { sheetId: 4, title: '_hesab', hidden: true }, data: [{ rowData: rows([['Created by Hesab', 'https://esmaeilsfu.github.io/hesab/'], ['Do not rename the Ledger, Categories or Budget tabs.', '']]) }] },
+      { properties: { sheetId: 4, title: '_hesab', hidden: true }, data: [{ rowData: rows([['Created by Hesab', native.SITE], ['Do not rename the Ledger, Categories or Budget tabs.', '']]) }] },
     ],
   };
   const t = await freshToken('Sign in with Google first.');

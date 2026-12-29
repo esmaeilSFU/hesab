@@ -112,7 +112,9 @@ export function user() {
 
 export function initials(name = '', email = '') {
   const parts = (name || email).replace(/@.*/, '').split(/[\s._-]+/).filter(Boolean);
-  return ((parts[0]?.[0] || '') + (parts.length > 1 ? parts[parts.length - 1][0] : '')).toUpperCase() || '?';
+  const letters = [parts[0]?.[0], parts.length > 1 ? parts[parts.length - 1][0] : ''].filter(Boolean);
+  // Persian and Arabic letters would join up and read as a word; an invisible mark keeps them apart.
+  return letters.join(/[\u0600-\u06FF]/.test(letters[0]) ? '\u200c' : '').toUpperCase() || '?';
 }
 
 // ───────────── checks shared by the forms
@@ -184,15 +186,12 @@ function googleEnabled() {
   return googleCheck;
 }
 
-/** The web client of the Google project that knows the store app. The account server accepts proofs made for it. */
-export const GOOGLE_CLIENT = '887867729140-g5unhqc514mcenrlq89glecrtn6livc0.apps.googleusercontent.com';
-
 /** On the website: leaves for Google's page and comes back signed in. In the phone app: Google's own sheet, no page change. */
 export async function signInWithGoogle() {
   await need();
   if (!(await googleEnabled())) { googleCheck = null; throw new Error('Google sign-in isn’t available yet. Use your email address instead.'); }
   if (native.isNative()) {
-    const proof = await native.identity(GOOGLE_CLIENT).catch((err) => {
+    const proof = await native.identity().catch((err) => {
       const why = native.reason(err);
       throw Object.assign(new Error(native.REASONS[why]), { code: why });
     });
