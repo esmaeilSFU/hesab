@@ -1,5 +1,5 @@
 // Offline shell: the app's own files are cached; calls to Google are never intercepted.
-const VERSION = 'hesab-v48';
+const VERSION = 'hesab-v49';
 const SHELL = [
   './', 'index.html', 'manifest.webmanifest', 'app.css',
   'app.js', 'engine.js', 'api.js', 'format.js', 'charts.js', 'icons.js', 'demo.js', 'data.js', 'install.js', 'moving.js', 'google.js', 'track.js', 'lists.js', 'qrcode.js', 'config.js', 'account.js', 'account-ui.js', 'cloud.js', 'setup.js', 'native.js', 'sharing.js', 'vendor/supabase.js', 'privacy.html', 'delete-account.html',

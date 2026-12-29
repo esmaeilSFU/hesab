@@ -836,8 +836,16 @@ function renderInstallBanner() {
 }
 install.onInstallChange(() => renderInstallBanner());
 
+/** Saves a file and says how it went. False when it was cancelled or failed. */
+async function saveAndTell(name, text, mime, done) {
+  try {
+    if (!await saveFile(name, text, mime)) return false;
+    toast(done); return true;
+  } catch { toast('The file was not saved. Try again, or choose another place.', 'bad'); return false; }
+}
+
 async function saveBackup() {
-  if (await saveFile(`hesab-backup-${todayISO()}.json`, toBackup(state.snapshot, lists.exportData()), 'application/json')) store.set('hesab.lastBackup', todayISO());
+  if (await saveAndTell(`hesab-backup-${todayISO()}.json`, toBackup(state.snapshot, lists.exportData()), 'application/json', 'Backup saved')) store.set('hesab.lastBackup', todayISO());
 }
 
 function moveSheet() {
@@ -1927,7 +1935,7 @@ function settingsSheet({ showConnect = false, asPage = state.tab === 'settings',
         toast('Order saved');
       }));
 
-      $('#exportCsv', wrap)?.addEventListener('click', () => saveFile(`hesab-${todayISO()}.csv`, toCSV(state.snapshot), 'text/csv'));
+      $('#exportCsv', wrap)?.addEventListener('click', () => saveAndTell(`hesab-${todayISO()}.csv`, toCSV(state.snapshot), 'text/csv', 'CSV saved'));
       $('#backupSave', wrap)?.addEventListener('click', saveBackup);
       $('#backupLoad', wrap)?.addEventListener('change', async (ev) => {
         const file = ev.target.files?.[0]; if (!file) return;

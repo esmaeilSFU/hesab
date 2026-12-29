@@ -98,3 +98,29 @@ describe('Google in the phone app', () => {
     assert.equal((await native.identity()).nonce, undefined);
   });
 });
+
+describe('saving a file', () => {
+  const file = ['hesab-backup.json', '{"note":"نان 🍞"}', 'application/json'];
+  let saveFile;
+  before(async () => { ({ saveFile } = await import('../data.js')); });
+  test('the Android app opens the phone’s own save screen with the whole file', async (t) => {
+    globalThis.Capacitor.getPlatform = () => 'android';
+    t.after(() => { delete globalThis.Capacitor.getPlatform; });
+    answer = () => ({ saved: true });
+    assert.equal(await saveFile(...file), true);
+    assert.deepEqual(asked, [['save', { name: file[0], text: file[1], mime: file[2] }]]);
+    answer = () => ({ saved: false }); // closed without choosing a place
+    assert.equal(await saveFile(...file), false);
+    answer = () => { throw new Error('The file was not saved'); };
+    await assert.rejects(saveFile(...file));
+  });
+  test('the iPhone app keeps the share sheet', async (t) => {
+    globalThis.Capacitor.getPlatform = () => 'ios';
+    const shared = [];
+    const real = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+    Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { userAgent: 'iPhone', canShare: () => true, share: async (d) => shared.push(d.files[0].name) } });
+    t.after(() => { delete globalThis.Capacitor.getPlatform; Object.defineProperty(globalThis, 'navigator', real); });
+    assert.equal(await saveFile(...file), true);
+    assert.deepEqual([shared, asked], [[file[0]], []]);
+  });
+});

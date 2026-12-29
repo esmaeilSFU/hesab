@@ -1,5 +1,6 @@
 // On-device storage, starter categories, and CSV backup.
 import { todayISO, parseRepeat, repeatValue } from './engine.js';
+import { hasSaveScreen, saveWithScreen } from './native.js';
 
 const KEY = 'hesab.local';
 
@@ -149,8 +150,9 @@ export function fromBackup(text) {
   };
 }
 
-/** Saves a file: the share sheet on phones (Save to Files, AirDrop, Mail…), a download elsewhere. */
+/** Saves a file: the share sheet on phones (Save to Files, AirDrop, Mail…), a download elsewhere. False when cancelled. */
 export async function saveFile(name, text, mime) {
+  if (hasSaveScreen()) return saveWithScreen(name, text, mime);
   const file = new File([text], name, { type: mime });
   if (/iPhone|iPad|iPod|Android/.test(navigator.userAgent) && navigator.canShare?.({ files: [file] })) {
     try { await navigator.share({ files: [file], title: name }); return true; } catch (e) { if (e?.name === 'AbortError') return false; }

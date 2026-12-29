@@ -9,6 +9,7 @@
 
 import { icon } from './icons.js';
 import { esc } from './format.js';
+import { saveFile } from './data.js';
 
 const KEY = 'hesab.lists';
 const uid = () => Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-4);
@@ -182,9 +183,7 @@ function onClick(ev) {
     case 'backup': {
       const text = JSON.stringify({ app: 'hesab-lists', version: 1, exportedAt: new Date().toISOString(), lists: data.lists }, null, 1);
       const name = `hesab-lists-${new Date().toISOString().slice(0, 10)}.json`;
-      const file = new File([text], name, { type: 'application/json' });
-      if (/iPhone|iPad|iPod|Android/.test(navigator.userAgent) && navigator.canShare?.({ files: [file] })) navigator.share({ files: [file], title: name }).catch(() => {});
-      else { const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); }
+      saveFile(name, text, 'application/json').catch(() => alert('The lists were not saved. Try again, or choose another place.'));
       break;
     }
     case 'deleteList':

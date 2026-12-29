@@ -21,6 +21,11 @@ export const shareURL = () => (isOldSite() ? SITE : publicURL());
 /** Opens a web page in the phone's browser, outside the app. */
 export const openOutside = (url) => window.open(url, '_blank', 'noopener');
 
+/** The Android app can't download files: it needs Android's own save screen. The iPhone app has the share sheet. */
+export const hasSaveScreen = () => isNative() && globalThis.Capacitor.getPlatform?.() === 'android';
+/** True when saved, false when the person closed the save screen. Throws when the file could not be written. */
+export const saveWithScreen = async (name, text, mime) => (await globalThis.Capacitor.nativePromise('SaveFile', 'save', { name, text, mime })).saved === true;
+
 let started = null;
 /** The phone's sign-in always takes the *web* client id; Google matches the app by its package name and signature. */
 function start() {
